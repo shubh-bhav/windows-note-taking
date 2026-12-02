@@ -1,0 +1,842 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  clamp,
+  dist,
+  mmToPx,
+  recognizeShape,
+  strokePointsToSvgPath,
+  strokeToSvgPath,
+  Vec2,
+} from '../engine/inkEngine';
+import {
+  EraserMode,
+  NotePage,
+  PageText,
+  PenToolKind,
+  SelectionState,
+  ShapeKind,
+  Stroke,
+  StrokePoint,
+  ToolKind,
+} from '../types/notebook';
+import { ContextMenuState } from './CanvasContextMenu';
+import { ImageLayer } from './ImageLayer';
+import { LassoOverlay } from './LassoOverlay';
+import { PageBackground } from './PageBackground';
+import { TextLayer } from './TextLayer';
+import { isDarkPageTheme } from '../utils/pageColor';
+
+interface PageCanvasProps {
+  page: NotePage;
+  pageNumber: number;
+  isActivePage: boolean;
+  zoom: number;
+  activeTool: ToolKind;
+  penColor: string;
+  penWidthMm: number;
+  penOpacity: number;
+  shapeSnapEnabled: boolean;
+  eraserMode: EraserMode;
+  eraserSizePx: number;
+  eraserHighlighterOnly: boolean;
+  spacePanning: boolean;
+  selectedImageId: string | null;
+  selectedTextId: string | null;
+  editingTextId: string | null;
+  selection: SelectionState | null;
+  onActivatePage: (pageId: string) => void;
+  onCommitStroke: (pageId: string, stroke: Stroke) => void;
+  onEraseAt: (pageId: string, x: number, y: number, isFirstInBatch: boolean) => void;
+  onEndEraseBatch: (pageId: string) => void;
+  onCompleteLasso: (pageId: string, polygon: Vec2[]) => void;
+  onClearSelection: () => void;
+  onSelectImage: (imageId: string | null) => void;
+  onUpdateImage: (pageId: string, imageId: string, patch: any, commit?: boolean) => void;
+  onDeleteImage: (pageId: string, imageId: string) => void;
+  onDuplicateImage: (pageId: string, imageId: string) => void;
+  onReorderImage: (pageId: string, imageId: string, dir: 'forward' | 'backward') => void;
+  onSelectText: (textId: string | null) => void;
+  onStartEditText: (textId: string) => void;
+  onStopEditText: () => void;
+  onUpdateText: (pageId: string, textId: string, patch: Partial<PageText>, commit?: boolean) => void;
+  onDeleteText: (pageId: string, textId: string) => void;
+  onDuplicateText: (pageId: string, textId: string) => void;
+  onOpenContextMenu: (menu: ContextMenuState) => void;
+  onHoverPagePoint?: (pageId: string, pt: Vec2) => void;
+  onDropImageFiles: (pageId: string, files: File[], x: number, y: number) => void;
+  onDropPdfFiles: (files: File[]) => void;
+  onMoveSelection: (dx: number, dy: number, commit: boolean) => void;
+  onScaleSelection: (ox: number, oy: number, sx: number, sy: number, commit: boolean) => void;
+  onRotateSelection: (cx: number, cy: number, angleRad: number, commit: boolean) => void;
+}
+
+export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
+  ({
+    page,
+    pageNumber,
+    isActivePage,
+    zoom,
+    activeTool,
+    penColor,
+    penWidthMm,
+    penOpacity,
+    shapeSnapEnabled,
+    eraserMode,
+    eraserSizePx,
+    eraserHighlighterOnly,
+    spacePanning,
+    selectedImageId,
+    selectedTextId,
+    editingTextId,
+    selection,
+    onActivatePage,
+    onCommitStroke,
+    onEraseAt,
+    onEndEraseBatch,
+    onCompleteLasso,
+    onClearSelection,
+    onSelectImage,
+    onUpdateImage,
+    onDeleteImage,
+    onDuplicateImage,
+    onReorderImage,
+    onSelectText,
+    onStartEditText,
+    onStopEditText,
+    onUpdateText,
+    onDeleteText,
+    onDuplicateText,
+    onOpenContextMenu,
+    onHoverPagePoint,
+    onDropImageFiles,
+    onDropPdfFiles,
+    onMoveSelection,
+    onScaleSelection,
+    onRotateSelection,
+  }) => {
+    const surfaceRef = useRef<HTMLDivElement | null>(null);
+    const liveInkPathRef = useRef<SVGPathElement | null>(null);
+    const liveHighlighterPathRef = useRef<SVGPathElement | null>(null);
+    const liveLassoPathRef = useRef<SVGPathElement | null>(null);
+    const cursorIndicatorRef = useRef<HTMLDivElement | null>(null);
+
+    const isDrawingRef = useRef(false);
+    const tempEraserRef = useRef(false);
+    const activePointsRef = useRef<StrokePoint[]>([]);
+    const lassoPointsRef = useRef<Vec2[]>([]);
+    const snapTimerRef = useRef<number | null>(null);
+    const snapAnchorRef = useRef<Vec2 | null>(null);
+    const snappedShapeRef = useRef<{ shapeType: ShapeKind; points: StrokePoint[] } | null>(null);
+    const eraseBatchStartedRef = useRef(false);
+    const rafIdRef = useRef<number | null>(null);
+    const surfaceRectRef = useRef<DOMRect | null>(null);
+
+    const [snapToast, setSnapToast] = useState<string | null>(null);
+    const [isDragOver, setIsDragOver] = useState(false);
+
+    const scaledW = Math.round(page.width * zoom);
+    const scaledH = Math.round(page.height * zoom);
+
+    // Precompute SVG paths for committed strokes (O(1) WeakMap cached per stroke)
+    const { highlighterPaths, inkPaths } = useMemo(() => {
+      const hl: Array<{ stroke: Stroke; d: string }> = [];
+      const ink: Array<{ stroke: Stroke; d: string }> = [];
+      for (const s of page.strokes) {
+        const d = strokeToSvgPath(s);
+        if (!d) continue;
+        if (s.tool === 'highlighter') hl.push({ stroke: s, d });
+        else ink.push({ stroke: s, d });
+      }
+      return { highlighterPaths: hl, inkPaths: ink };
+    }, [page.strokes]);
+
+    const isDarkPaper = isDarkPageTheme(page.theme, page.customBgColor);
+    const selectedStrokeSet = useMemo(
+      () => new Set(selection?.pageId === page.id ? selection.strokeIds : []),
+      [selection, page.id]
+    );
+
+    const clearSnapTimer = () => {
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current);
+        snapTimerRef.current = null;
+      }
+    };
+
+    const clearLiveLayers = useCallback(() => {
+      if (liveInkPathRef.current) {
+        liveInkPathRef.current.setAttribute('d', '');
+      }
+      if (liveHighlighterPathRef.current) {
+        liveHighlighterPathRef.current.setAttribute('d', '');
+      }
+      if (liveLassoPathRef.current) {
+        liveLassoPathRef.current.setAttribute('d', '');
+      }
+    }, []);
+
+    // Clear live vector preview only after React commits the finalized stroke into the DOM (zero flicker)
+    useLayoutEffect(() => {
+      if (!isDrawingRef.current) {
+        clearLiveLayers();
+      }
+    }, [page.strokes, clearLiveLayers]);
+
+    const getPageCoords = useCallback(
+      (clientX: number, clientY: number): Vec2 => {
+        let rect = surfaceRectRef.current;
+        if (!rect && surfaceRef.current) {
+          rect = surfaceRef.current.getBoundingClientRect();
+          surfaceRectRef.current = rect;
+        }
+        if (!rect) return { x: 0, y: 0 };
+        return {
+          x: (clientX - rect.left) / zoom,
+          y: (clientY - rect.top) / zoom,
+        };
+      },
+      [zoom]
+    );
+
+    const updateCursorOverlay = useCallback(
+      (pt: Vec2 | null, isActivelyDrawing = false) => {
+        const el = cursorIndicatorRef.current;
+        if (!el) return;
+        if (!pt || spacePanning || activeTool === 'pan' || activeTool === 'lasso') {
+          el.style.opacity = '0';
+          return;
+        }
+        const effectiveTool = tempEraserRef.current ? 'eraser' : activeTool;
+        if (effectiveTool === 'eraser') {
+          const r = eraserSizePx * zoom;
+          el.style.width = `${r * 2}px`;
+          el.style.height = `${r * 2}px`;
+          el.style.borderColor = eraserMode === 'precision' ? '#38bdf8' : '#f43f5e';
+          el.style.backgroundColor = isDarkPaper ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)';
+          el.style.borderStyle = 'dashed';
+          el.style.transform = `translate3d(${pt.x * zoom - r}px, ${pt.y * zoom - r}px, 0)`;
+          el.style.opacity = '1';
+        } else {
+          const nibPx = clamp(mmToPx(penWidthMm) * zoom * 0.5, 1.8, 16);
+          el.style.width = `${nibPx * 2}px`;
+          el.style.height = `${nibPx * 2}px`;
+          el.style.borderColor = penColor;
+          el.style.backgroundColor = 'transparent';
+          el.style.borderStyle = 'solid';
+          el.style.transform = `translate3d(${pt.x * zoom - nibPx}px, ${pt.y * zoom - nibPx}px, 0)`;
+          el.style.opacity = isActivelyDrawing ? '0.28' : '0.6';
+        }
+      },
+      [spacePanning, activeTool, eraserSizePx, zoom, eraserMode, isDarkPaper, penWidthMm, penColor]
+    );
+
+    /**
+     * Updates the live SVG vector <path> at display refresh rate using the exact same
+     * Catmull-Rom + variable-width vector outline math as committed strokes.
+     */
+    const flushLiveRender = useCallback(() => {
+      rafIdRef.current = null;
+      if (!isDrawingRef.current) return;
+
+      const effectiveTool = tempEraserRef.current ? 'eraser' : activeTool;
+
+      if (effectiveTool === 'lasso') {
+        const pathEl = liveLassoPathRef.current;
+        if (!pathEl) return;
+        const lpts = lassoPointsRef.current;
+        if (lpts.length < 2) {
+          pathEl.setAttribute('d', '');
+          return;
+        }
+        const d =
+          lpts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') +
+          ' Z';
+        pathEl.setAttribute('d', d);
+        return;
+      }
+
+      if (effectiveTool === 'highlighter') {
+        const pathEl = liveHighlighterPathRef.current;
+        if (!pathEl) return;
+        const snapped = snappedShapeRef.current;
+        const pts = snapped ? snapped.points : activePointsRef.current;
+        const d = strokePointsToSvgPath(
+          pts,
+          'highlighter',
+          penWidthMm,
+          Boolean(snapped),
+          Boolean(snapped),
+          snapped?.shapeType
+        );
+        pathEl.setAttribute('d', d);
+        return;
+      }
+
+      if (effectiveTool === 'fountain' || effectiveTool === 'ballpoint') {
+        const pathEl = liveInkPathRef.current;
+        if (!pathEl) return;
+        const snapped = snappedShapeRef.current;
+        const pts = snapped ? snapped.points : activePointsRef.current;
+        const d = strokePointsToSvgPath(
+          pts,
+          effectiveTool,
+          penWidthMm,
+          Boolean(snapped),
+          Boolean(snapped),
+          snapped?.shapeType
+        );
+        pathEl.setAttribute('d', d);
+      }
+    }, [activeTool, penWidthMm]);
+
+    const scheduleLiveRender = useCallback(() => {
+      if (rafIdRef.current !== null) return;
+      rafIdRef.current = window.requestAnimationFrame(flushLiveRender);
+    }, [flushLiveRender]);
+
+    useEffect(() => {
+      return () => {
+        clearSnapTimer();
+        if (rafIdRef.current !== null) window.cancelAnimationFrame(rafIdRef.current);
+      };
+    }, []);
+
+    const scheduleShapeSnap = useCallback(
+      (tool: PenToolKind) => {
+        clearSnapTimer();
+        if (!shapeSnapEnabled) return;
+        snapTimerRef.current = window.setTimeout(() => {
+          if (!isDrawingRef.current || snappedShapeRef.current) return;
+          const recognized = recognizeShape(activePointsRef.current, tool);
+          if (recognized) {
+            snappedShapeRef.current = recognized;
+            setSnapToast(recognized.shapeType.charAt(0).toUpperCase() + recognized.shapeType.slice(1));
+            flushLiveRender();
+          }
+        }, 650);
+      },
+      [shapeSnapEnabled, flushLiveRender]
+    );
+
+    const computePointPressure = (ev: PointerEvent, prev?: StrokePoint, pt?: Vec2): number => {
+      if (ev.pointerType === 'pen') {
+        // Guard against initial zero-pressure contact frames on some tablet drivers
+        const rawP = ev.pressure > 0.02 ? ev.pressure : prev?.pressure ?? 0.45;
+        return clamp(rawP, 0.06, 1);
+      }
+      if (prev && pt) {
+        const d = dist(prev, pt);
+        const dt =
+          prev.t !== undefined && ev.timeStamp > prev.t ? Math.max(1, ev.timeStamp - prev.t) : 14;
+        const speed = d / dt; // px per ms
+        return clamp(0.78 - speed * 0.14, 0.28, 0.82);
+      }
+      return 0.58;
+    };
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      onActivatePage(page.id);
+      if (selectedTextId) onSelectText(null);
+      if (editingTextId) onStopEditText();
+
+      if (spacePanning || activeTool === 'pan') return;
+
+      const isBarrelButton = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
+      if (e.button !== 0 && !isBarrelButton) return;
+
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
+
+      const pt = getPageCoords(e.clientX, e.clientY);
+
+      if (selectedImageId) onSelectImage(null);
+      if (selection && activeTool !== 'lasso') onClearSelection();
+
+      const useEraser =
+        isBarrelButton &&
+        (activeTool === 'fountain' || activeTool === 'ballpoint' || activeTool === 'highlighter');
+      tempEraserRef.current = useEraser;
+      const effectiveTool = useEraser ? 'eraser' : activeTool;
+
+      isDrawingRef.current = true;
+      snappedShapeRef.current = null;
+      clearLiveLayers();
+      setSnapToast(null);
+      updateCursorOverlay(pt, true);
+
+      if (effectiveTool === 'eraser') {
+        eraseBatchStartedRef.current = true;
+        onEraseAt(page.id, pt.x, pt.y, true);
+        return;
+      }
+
+      if (effectiveTool === 'lasso') {
+        onClearSelection();
+        lassoPointsRef.current = [pt];
+        scheduleLiveRender();
+        return;
+      }
+
+      const pressure = computePointPressure(e.nativeEvent);
+      activePointsRef.current = [{ x: pt.x, y: pt.y, pressure, t: e.timeStamp }];
+      snapAnchorRef.current = pt;
+      scheduleShapeSnap(effectiveTool as PenToolKind);
+      scheduleLiveRender();
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!isDrawingRef.current) {
+        surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
+        const hoverPt = getPageCoords(e.clientX, e.clientY);
+        updateCursorOverlay(hoverPt, false);
+        onHoverPagePoint?.(page.id, hoverPt);
+        return;
+      }
+
+      const pt = getPageCoords(e.clientX, e.clientY);
+      updateCursorOverlay(pt, true);
+
+      const effectiveTool = tempEraserRef.current ? 'eraser' : activeTool;
+      const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
+      const events = coalesced.length > 0 ? coalesced : [e.nativeEvent];
+
+      if (effectiveTool === 'eraser') {
+        for (const ev of events) {
+          const p = getPageCoords(ev.clientX, ev.clientY);
+          onEraseAt(page.id, p.x, p.y, !eraseBatchStartedRef.current);
+          eraseBatchStartedRef.current = true;
+        }
+        return;
+      }
+
+      if (effectiveTool === 'lasso') {
+        for (const ev of events) {
+          const p = getPageCoords(ev.clientX, ev.clientY);
+          const last = lassoPointsRef.current[lassoPointsRef.current.length - 1];
+          if (!last || dist(last, p) >= clamp(2.5 / zoom, 1.0, 3.5)) {
+            lassoPointsRef.current.push(p);
+          }
+        }
+        scheduleLiveRender();
+        return;
+      }
+
+      if (snappedShapeRef.current) {
+        if (snappedShapeRef.current.shapeType === 'line') {
+          const start = snappedShapeRef.current.points[0];
+          snappedShapeRef.current = {
+            shapeType: 'line',
+            points: [start, { x: pt.x, y: pt.y, pressure: start.pressure, t: e.timeStamp }],
+          };
+          scheduleLiveRender();
+        }
+        return;
+      }
+
+      const minStep = clamp(1.0 / zoom, 0.35, 1.4);
+      for (const ev of events) {
+        const p = getPageCoords(ev.clientX, ev.clientY);
+        const prev = activePointsRef.current[activePointsRef.current.length - 1];
+        if (!prev || dist(prev, p) >= minStep) {
+          const pressure = computePointPressure(ev, prev, p);
+          activePointsRef.current.push({ x: p.x, y: p.y, pressure, t: ev.timeStamp });
+        }
+        if (!snapAnchorRef.current || dist(snapAnchorRef.current, p) > 6) {
+          snapAnchorRef.current = p;
+          scheduleShapeSnap(effectiveTool as PenToolKind);
+        }
+      }
+
+      scheduleLiveRender();
+    };
+
+    const finishPointerGesture = (e: React.PointerEvent<HTMLDivElement>) => {
+      clearSnapTimer();
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+
+      if (!isDrawingRef.current) {
+        surfaceRectRef.current = null;
+        return;
+      }
+
+      const endPt = getPageCoords(e.clientX, e.clientY);
+      surfaceRectRef.current = null;
+
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+
+      const effectiveTool = tempEraserRef.current ? 'eraser' : activeTool;
+      isDrawingRef.current = false;
+      tempEraserRef.current = false;
+      updateCursorOverlay(endPt, false);
+
+      if (effectiveTool === 'eraser') {
+        if (eraseBatchStartedRef.current) {
+          eraseBatchStartedRef.current = false;
+          onEndEraseBatch(page.id);
+        }
+        clearLiveLayers();
+        return;
+      }
+
+      if (effectiveTool === 'lasso') {
+        const poly = [...lassoPointsRef.current];
+        lassoPointsRef.current = [];
+        clearLiveLayers();
+        if (poly.length >= 3) {
+          onCompleteLasso(page.id, poly);
+        }
+        return;
+      }
+
+      // Append final lift coordinate if it extends beyond last move sample
+      if (!snappedShapeRef.current && activePointsRef.current.length > 0) {
+        const last = activePointsRef.current[activePointsRef.current.length - 1];
+        if (dist(last, endPt) >= 0.4) {
+          const endPressure =
+            e.nativeEvent.pointerType === 'pen'
+              ? clamp(e.nativeEvent.pressure > 0 ? e.nativeEvent.pressure : last.pressure * 0.6, 0.06, 1)
+              : computePointPressure(e.nativeEvent, last, endPt);
+          activePointsRef.current.push({
+            x: endPt.x,
+            y: endPt.y,
+            pressure: endPressure,
+            t: e.timeStamp,
+          });
+        }
+      }
+
+      const pts = snappedShapeRef.current ? snappedShapeRef.current.points : activePointsRef.current;
+      const shapeType = snappedShapeRef.current?.shapeType;
+      activePointsRef.current = [];
+      snappedShapeRef.current = null;
+      window.setTimeout(() => setSnapToast(null), 900);
+
+      if (pts.length >= 1) {
+        const stroke: Stroke = {
+          id: `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+          tool: effectiveTool as PenToolKind,
+          color: penColor,
+          widthMm: penWidthMm,
+          opacity: effectiveTool === 'highlighter' ? Math.min(penOpacity, 0.36) : penOpacity,
+          points: pts,
+          isShape: Boolean(shapeType),
+          shapeType,
+          createdAt: Date.now(),
+        };
+        onCommitStroke(page.id, stroke);
+      } else {
+        clearLiveLayers();
+      }
+    };
+
+    const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+      if (e.dataTransfer.types.includes('Files')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        if (!isDragOver) setIsDragOver(true);
+      }
+    };
+
+    const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+      if (!e.dataTransfer.files?.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragOver(false);
+      const allFiles = Array.from(e.dataTransfer.files);
+      const pdfFiles = allFiles.filter(
+        (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+      );
+      const imgFiles = allFiles.filter((f) => f.type.startsWith('image/'));
+
+      if (pdfFiles.length > 0) {
+        onDropPdfFiles(pdfFiles);
+      }
+      if (imgFiles.length > 0) {
+        surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
+        const pt = getPageCoords(e.clientX, e.clientY);
+        onDropImageFiles(page.id, imgFiles, pt.x, pt.y);
+      }
+    };
+
+    const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onActivatePage(page.id);
+      surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
+      const pt = getPageCoords(e.clientX, e.clientY);
+      onHoverPagePoint?.(page.id, pt);
+
+      const textsSorted = [...(page.texts ?? [])].sort((a, b) => b.zIndex - a.zIndex);
+      const hitText = textsSorted.find((t) => {
+        const approxLines = Math.max(
+          1,
+          t.content.split(/\r?\n/).reduce((acc, ln) => acc + Math.max(1, Math.ceil(ln.length / Math.max(12, t.width / (t.fontSize * 0.56)))), 0)
+        );
+        const approxH = approxLines * t.fontSize * 1.45 + 24;
+        return pt.x >= t.x && pt.x <= t.x + t.width && pt.y >= t.y && pt.y <= t.y + approxH;
+      });
+
+      const imgsSorted = [...page.images].sort((a, b) => b.zIndex - a.zIndex);
+      const hitImage = imgsSorted.find(
+        (im) => pt.x >= im.x && pt.x <= im.x + im.width && pt.y >= im.y && pt.y <= im.y + im.height
+      );
+
+      onOpenContextMenu({
+        clientX: e.clientX,
+        clientY: e.clientY,
+        pageId: page.id,
+        pageX: pt.x,
+        pageY: pt.y,
+        hitTextId: hitText?.id ?? null,
+        hitImageId: hitImage?.id ?? null,
+      });
+    };
+
+    const cursorClass =
+      spacePanning || activeTool === 'pan'
+        ? 'cursor-grab active:cursor-grabbing'
+        : activeTool === 'eraser'
+          ? 'cursor-none'
+          : 'cursor-crosshair';
+
+    return (
+      <div className="flex flex-col items-center">
+        <div
+          ref={surfaceRef}
+          data-page-surface={page.id}
+          data-testid={`page-canvas-${pageNumber}`}
+          onPointerEnter={() => {
+            surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
+          }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishPointerGesture}
+          onPointerCancel={finishPointerGesture}
+          onPointerLeave={() => {
+            if (!isDrawingRef.current) surfaceRectRef.current = null;
+            updateCursorOverlay(null, false);
+          }}
+          onContextMenu={handleContextMenu}
+          onDragOver={handleDragOver}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={handleDrop}
+          style={{ width: `${scaledW}px`, height: `${scaledH}px` }}
+          className={`relative rounded-[8px] overflow-hidden ink-surface ${cursorClass} ${
+            isActivePage
+              ? 'ring-1 ring-sky-500/75 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.65)]'
+              : 'ring-1 ring-zinc-300/70 dark:ring-white/[0.08] shadow-[0_16px_40px_-16px_rgba(0,0,0,0.45)]'
+          } ${isDragOver ? 'ring-2 ring-emerald-400' : ''}`}
+        >
+          {/* 1. Background Template & PDF Layer */}
+          <PageBackground page={page} zoom={zoom} />
+
+          {/* 2. Placed Images & Pasted Text Layer */}
+          <div
+            className="absolute top-0 left-0 origin-top-left pointer-events-none"
+            style={{
+              width: `${page.width}px`,
+              height: `${page.height}px`,
+              transform: `scale(${zoom})`,
+            }}
+          >
+            <ImageLayer
+              images={page.images}
+              selectedImageId={selectedImageId}
+              interactive={activeTool === 'lasso' || activeTool === 'pan'}
+              zoom={zoom}
+              onSelectImage={(id) => {
+                onActivatePage(page.id);
+                onSelectText(null);
+                onSelectImage(id);
+              }}
+              onUpdateImage={(id, patch, commit) => onUpdateImage(page.id, id, patch, commit)}
+              onDeleteImage={(id) => onDeleteImage(page.id, id)}
+              onDuplicateImage={(id) => onDuplicateImage(page.id, id)}
+              onReorderImage={(id, dir) => onReorderImage(page.id, id, dir)}
+            />
+            <TextLayer
+              texts={page.texts ?? []}
+              pageTheme={page.theme}
+              customBgColor={page.customBgColor}
+              selectedTextId={selectedTextId}
+              editingTextId={editingTextId}
+              interactive={activeTool === 'lasso' || activeTool === 'pan'}
+              zoom={zoom}
+              layerMode="content"
+              onSelectText={(id) => {
+                onActivatePage(page.id);
+                if (id) onSelectImage(null);
+                onSelectText(id);
+              }}
+              onStartEditText={onStartEditText}
+              onStopEditText={onStopEditText}
+              onUpdateText={(id, patch, commit) => onUpdateText(page.id, id, patch, commit)}
+              onDeleteText={(id) => onDeleteText(page.id, id)}
+              onDuplicateText={(id) => onDuplicateText(page.id, id)}
+            />
+          </div>
+
+          {/* 3. Vector Highlighter SVG Layer (renders BEHIND ink strokes, includes live chisel vector SVG) */}
+          <svg
+            viewBox={`0 0 ${page.width} ${page.height}`}
+            width={scaledW}
+            height={scaledH}
+            data-layer="highlighter"
+            className="absolute inset-0 pointer-events-none"
+            style={{ mixBlendMode: isDarkPaper ? undefined : 'multiply' }}
+          >
+            {highlighterPaths.map(({ stroke, d }) => {
+              const isSel = selectedStrokeSet.has(stroke.id);
+              return (
+                <path
+                  key={stroke.id}
+                  d={d}
+                  fill={stroke.color}
+                  fillOpacity={stroke.opacity}
+                  stroke={isSel ? '#38bdf8' : 'none'}
+                  strokeWidth={isSel ? 1.5 : 0}
+                />
+              );
+            })}
+            <path
+              ref={liveHighlighterPathRef}
+              d=""
+              fill={penColor}
+              fillOpacity={Math.min(penOpacity, 0.36)}
+            />
+          </svg>
+
+          {/* 4. Vector Ink SVG Layer (committed + live vector strokes, infinite sharpness at 25%-400% zoom) */}
+          <svg
+            viewBox={`0 0 ${page.width} ${page.height}`}
+            width={scaledW}
+            height={scaledH}
+            data-layer="ink"
+            className="absolute inset-0 pointer-events-none"
+          >
+            {inkPaths.map(({ stroke, d }) => {
+              const isSel = selectedStrokeSet.has(stroke.id);
+              return (
+                <path
+                  key={stroke.id}
+                  d={d}
+                  fill={stroke.color}
+                  fillOpacity={stroke.opacity}
+                  stroke={isSel ? '#38bdf8' : 'none'}
+                  strokeWidth={isSel ? 1.2 : 0}
+                />
+              );
+            })}
+            <path ref={liveInkPathRef} d="" fill={penColor} fillOpacity={penOpacity} />
+            <path
+              ref={liveLassoPathRef}
+              d=""
+              fill="rgba(56, 189, 248, 0.08)"
+              stroke="#38bdf8"
+              strokeWidth={1.6 / zoom}
+              strokeDasharray={`${6 / zoom} ${4 / zoom}`}
+            />
+          </svg>
+
+          {/* 5. Selected Text Controls Overlay (above ink strokes so action bar is never obscured) */}
+          {(selectedTextId || editingTextId) && (page.texts?.length ?? 0) > 0 && (
+            <div
+              className="absolute top-0 left-0 origin-top-left pointer-events-none"
+              style={{
+                width: `${page.width}px`,
+                height: `${page.height}px`,
+                transform: `scale(${zoom})`,
+              }}
+            >
+              <TextLayer
+                texts={page.texts ?? []}
+                pageTheme={page.theme}
+                customBgColor={page.customBgColor}
+                selectedTextId={selectedTextId}
+                editingTextId={editingTextId}
+                interactive={activeTool === 'lasso' || activeTool === 'pan'}
+                zoom={zoom}
+                layerMode="controls"
+                onSelectText={(id) => {
+                  onActivatePage(page.id);
+                  if (id) onSelectImage(null);
+                  onSelectText(id);
+                }}
+                onStartEditText={onStartEditText}
+                onStopEditText={onStopEditText}
+                onUpdateText={(id, patch, commit) => onUpdateText(page.id, id, patch, commit)}
+                onDeleteText={(id) => onDeleteText(page.id, id)}
+                onDuplicateText={(id) => onDuplicateText(page.id, id)}
+              />
+            </div>
+          )}
+
+          {/* 6. Pen Nib / Eraser Ring Indicator */}
+          <div
+            ref={cursorIndicatorRef}
+            className="absolute top-0 left-0 rounded-full border pointer-events-none opacity-0"
+          />
+
+          {/* 6. Lasso Transform Overlay */}
+          {selection && selection.pageId === page.id && (
+            <div
+              className="absolute top-0 left-0 origin-top-left pointer-events-none"
+              style={{
+                width: `${page.width}px`,
+                height: `${page.height}px`,
+                transform: `scale(${zoom})`,
+              }}
+            >
+              <LassoOverlay
+                selection={selection}
+                zoom={zoom}
+                onMoveSelection={onMoveSelection}
+                onScaleSelection={onScaleSelection}
+                onRotateSelection={onRotateSelection}
+              />
+            </div>
+          )}
+
+          {/* Shape snap toast */}
+          {snapToast && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-lg bg-slate-900/90 text-sky-300 border border-sky-500/40 text-xs font-medium shadow-lg pointer-events-none">
+              Snapped: {snapToast}
+            </div>
+          )}
+
+          {/* Drop hint */}
+          {isDragOver && (
+            <div className="absolute inset-0 bg-emerald-500/10 border-2 border-dashed border-emerald-400 flex items-center justify-center pointer-events-none">
+              <span className="px-4 py-2 rounded-xl bg-slate-900/90 text-emerald-300 text-sm font-medium shadow-lg">
+                Drop image or PDF onto page {pageNumber}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Page Footer Caption */}
+        <div className="mt-2.5 flex items-center gap-2 text-[11px] font-medium text-zinc-500 dark:text-zinc-500 tabular-nums select-none">
+          <span>Page {pageNumber}</span>
+          {page.label && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{page.label}</span>
+            </>
+          )}
+          <span aria-hidden="true">·</span>
+          <span>{page.strokes.length} strokes</span>
+        </div>
+      </div>
+    );
+  }
+);

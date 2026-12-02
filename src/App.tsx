@@ -1,0 +1,1927 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FilePlus2, FileUp, FolderPlus, X } from 'lucide-react';
+import {
+  clamp,
+  eraseStrokesByStroke,
+  eraseStrokesPrecision,
+  getPointsBounds,
+  getStrokeBounds,
+  isImageInLasso,
+  isStrokeInLasso,
+  transformStroke,
+  translateStroke,
+  Vec2,
+} from './engine/inkEngine';
+import { CanvasContextMenu, ContextMenuState, QuickPasteDialog } from './components/CanvasContextMenu';
+import { NotebookDrawer } from './components/NotebookDrawer';
+import { PageCanvas } from './components/PageCanvas';
+import { PageSidebar } from './components/PageSidebar';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { TopToolbar } from './components/TopToolbar';
+import {
+  EraserMode,
+  Notebook,
+  NotebookBackupPayload,
+  NotePage,
+  PageImage,
+  PageTemplate,
+  PageText,
+  PageTheme,
+  SelectionState,
+  STANDARD_PAGE_HEIGHT,
+  STANDARD_PAGE_WIDTH,
+  Stroke,
+  ToolKind,
+} from './types/notebook';
+import { exportNotebookToPdf } from './utils/pdfExport';
+import { isDarkPageTheme } from './utils/pageColor';
+import { importPdfFileToPages } from './utils/pdfService';
+import {
+  createNotebookBackupPayload,
+  deleteNotebookById,
+  getMeta,
+  listNotebooks,
+  restoreNotebookBackupPayload,
+  saveNotebook,
+  setMeta,
+} from './utils/storage';
+import { createBlankNotebook, createWelcomeNotebook } from './utils/welcomeNotebook';
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export default function App() {
+  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [activeNotebookId, setActiveNotebookId] = useState<string>('');
+  const [activePageId, setActivePageId] = useState<string>('');
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  // Undo / Redo history stacks for the active notebook
+  const [undoStack, setUndoStack] = useState<Notebook[]>([]);
+  const [redoStack, setRedoStack] = useState<Notebook[]>([]);
+  const eraseSnapshotRef = useRef<Notebook | null>(null);
+  const transformSnapshotRef = useRef<Notebook | null>(null);
+
+  // Tool state
+  const [activeTool, setActiveTool] = useState<ToolKind>('fountain');
+  const [penColor, setPenColor] = useState<string>('#22d3ee');
+  const [penWidthMm, setPenWidthMm] = useState<number>(1.0);
+  const lastPenWidthRef = useRef<number>(1.0);
+  const lastHighlighterWidthRef = useRef<number>(5.5);
+  const [penOpacity, setPenOpacity] = useState<number>(1.0);
+  const [shapeSnapEnabled, setShapeSnapEnabled] = useState<boolean>(true);
+  const [eraserMode, setEraserMode] = useState<EraserMode>('stroke');
+  const [eraserSizePx, setEraserSizePx] = useState<number>(16);
+  const [eraserHighlighterOnly, setEraserHighlighterOnly] = useState<boolean>(false);
+
+  // UI & Viewport state
+  const [uiDark, setUiDark] = useState<boolean>(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(
+    typeof window !== 'undefined' ? window.innerWidth >= 900 : true
+  );
+  const [applyTemplateGlobally, setApplyTemplateGlobally] = useState<boolean>(false);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [zoom, setZoom] = useState<number>(
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 0.44 : 0.95
+  );
+  const [spacePanning, setSpacePanning] = useState<boolean>(false);
+  const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [quickPasteTarget, setQuickPasteTarget] = useState<{ pageId: string; x: number; y: number } | null>(null);
+  const [selection, setSelection] = useState<SelectionState | null>(null);
+  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
+  const [isImportingPdf, setIsImportingPdf] = useState<boolean>(false);
+  const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const panDragRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(
+    null
+  );
+  const contextInsertPosRef = useRef<{ pageId: string; x: number; y: number } | null>(null);
+  const lastHoverPointRef = useRef<{ pageId: string; x: number; y: number } | null>(null);
+  const internalClipboardRef = useRef<
+    { type: 'text'; text: PageText } | { type: 'image'; image: PageImage } | null
+  >(null);
+  const contextImageInputRef = useRef<HTMLInputElement | null>(null);
+  const contextPdfInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Sync dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (uiDark) root.classList.add('dark');
+    else root.classList.remove('dark');
+  }, [uiDark]);
+
+  // Keep fullscreen state synced with browser fullscreen events (e.g. Esc key)
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    const next = !isFullscreen;
+    setIsFullscreen(next);
+    if (next) {
+      setSidebarOpen(false);
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    }
+  }, [isFullscreen]);
+
+  // Load notebooks from IndexedDB on boot
+  useEffect(() => {
+    let mounted = true;
+    async function init() {
+      try {
+        let all = await listNotebooks();
+        const seeded = await getMeta<boolean>('welcomeSeeded');
+        if (all.length === 0 && !seeded) {
+          const welcome = createWelcomeNotebook();
+          await saveNotebook(welcome);
+          await setMeta('welcomeSeeded', true);
+          all = [welcome];
+        } else if (all.length === 0) {
+          const blank = createBlankNotebook('My Notes');
+          await saveNotebook(blank);
+          all = [blank];
+        }
+
+        const lastActiveId = await getMeta<string>('activeNotebookId');
+        const initialNb = all.find((n) => n.id === lastActiveId) ?? all[0];
+
+        if (!mounted) return;
+        setNotebooks(all);
+        setActiveNotebookId(initialNb.id);
+        setActivePageId(initialNb.pages[0]?.id ?? '');
+        setIsLoaded(true);
+      } catch {
+        const fallback = createWelcomeNotebook();
+        if (!mounted) return;
+        setNotebooks([fallback]);
+        setActiveNotebookId(fallback.id);
+        setActivePageId(fallback.pages[0]?.id ?? '');
+        setIsLoaded(true);
+      }
+    }
+    init();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const activeNotebook = useMemo(
+    () => notebooks.find((n) => n.id === activeNotebookId) ?? notebooks[0],
+    [notebooks, activeNotebookId]
+  );
+
+  // Persist active notebook ID
+  useEffect(() => {
+    if (activeNotebookId) {
+      setMeta('activeNotebookId', activeNotebookId).catch(() => {});
+    }
+  }, [activeNotebookId]);
+
+  // Auto-save active notebook changes to IndexedDB (debounced 250ms)
+  useEffect(() => {
+    if (!isLoaded || !activeNotebook) return;
+    const t = window.setTimeout(() => {
+      saveNotebook(activeNotebook).catch(() => {});
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [activeNotebook, isLoaded]);
+
+  const mutateActiveNotebook = useCallback(
+    (updater: (nb: Notebook) => Notebook, pushUndo = true) => {
+      setNotebooks((prev) =>
+        prev.map((nb) => {
+          if (nb.id !== activeNotebookId) return nb;
+          if (pushUndo) {
+            setUndoStack((u) => [...u.slice(-39), nb]);
+            setRedoStack([]);
+          }
+          const updated = updater(nb);
+          return { ...updated, updatedAt: Date.now() };
+        })
+      );
+    },
+    [activeNotebookId]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0 || !activeNotebook) return prev;
+      const previous = prev[prev.length - 1];
+      setRedoStack((r) => [...r, activeNotebook]);
+      setNotebooks((nbs) => nbs.map((n) => (n.id === previous.id ? previous : n)));
+      setSelection(null);
+      return prev.slice(0, -1);
+    });
+  }, [activeNotebook]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0 || !activeNotebook) return prev;
+      const next = prev[prev.length - 1];
+      setUndoStack((u) => [...u, activeNotebook]);
+      setNotebooks((nbs) => nbs.map((n) => (n.id === next.id ? next : n)));
+      setSelection(null);
+      return prev.slice(0, -1);
+    });
+  }, [activeNotebook]);
+
+  const handleFitWidth = useCallback(() => {
+    const vp = viewportRef.current;
+    const page = activeNotebook?.pages.find((p) => p.id === activePageId) ?? activeNotebook?.pages[0];
+    if (!vp || !page) return;
+    const available = Math.max(320, vp.clientWidth - 64);
+    setZoom(clamp(Number((available / page.width).toFixed(2)), 0.25, 4));
+  }, [activeNotebook, activePageId]);
+
+  const handleSelectTool = useCallback((tool: ToolKind) => {
+    setActiveTool(tool);
+    if (tool === 'highlighter') {
+      setPenWidthMm(lastHighlighterWidthRef.current);
+      setPenColor((c) => (c === '#0f172a' || c === '#f8fafc' ? '#fde047' : c));
+    } else if (tool === 'fountain' || tool === 'ballpoint') {
+      setPenWidthMm(lastPenWidthRef.current);
+    }
+    if (tool !== 'lasso') {
+      setSelection(null);
+    }
+    if (tool !== 'lasso' && tool !== 'pan') {
+      setSelectedImageId(null);
+      setSelectedTextId(null);
+      setEditingTextId(null);
+    }
+  }, []);
+
+  const handleChangeWidthMm = useCallback(
+    (mm: number) => {
+      const clamped =
+        activeTool === 'highlighter' ? clamp(mm, 2.0, 10) : clamp(mm, 0.6, 5.0);
+      if (activeTool === 'highlighter') lastHighlighterWidthRef.current = clamped;
+      else lastPenWidthRef.current = clamped;
+      setPenWidthMm(clamped);
+    },
+    [activeTool]
+  );
+
+  const handleDeleteSelection = useCallback(() => {
+    if (selectedTextId && !editingTextId) {
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => ({
+          ...p,
+          texts: (p.texts ?? []).filter((t) => t.id !== selectedTextId),
+        })),
+      }));
+      setSelectedTextId(null);
+      return;
+    }
+    if (selectedImageId) {
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => ({
+          ...p,
+          images: p.images.filter((i) => i.id !== selectedImageId),
+        })),
+      }));
+      setSelectedImageId(null);
+      return;
+    }
+    if (!selection) return;
+    const sIds = new Set(selection.strokeIds);
+    const iIds = new Set(selection.imageIds);
+    mutateActiveNotebook((nb) => ({
+      ...nb,
+      pages: nb.pages.map((p) =>
+        p.id === selection.pageId
+          ? {
+              ...p,
+              strokes: p.strokes.filter((s) => !sIds.has(s.id)),
+              images: p.images.filter((i) => !iIds.has(i.id)),
+            }
+          : p
+      ),
+    }));
+    setSelection(null);
+  }, [selectedTextId, editingTextId, selectedImageId, selection, mutateActiveNotebook]);
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
+      if (isEditingText) return;
+
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        setSpacePanning(true);
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'c') {
+        const domSel = window.getSelection()?.toString();
+        if (!domSel && activeNotebook) {
+          if (selectedTextId) {
+            const foundText = activeNotebook.pages
+              .flatMap((p) => p.texts ?? [])
+              .find((t) => t.id === selectedTextId);
+            if (foundText) {
+              e.preventDefault();
+              internalClipboardRef.current = { type: 'text', text: { ...foundText } };
+              navigator.clipboard?.writeText(foundText.content).catch(() => {});
+              return;
+            }
+          } else if (selectedImageId) {
+            const foundImage = activeNotebook.pages
+              .flatMap((p) => p.images)
+              .find((im) => im.id === selectedImageId);
+            if (foundImage) {
+              e.preventDefault();
+              internalClipboardRef.current = { type: 'image', image: { ...foundImage } };
+              return;
+            }
+          }
+        }
+      }
+      if (mod && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.25, 4));
+        return;
+      }
+      if (mod && e.key === '-') {
+        e.preventDefault();
+        setZoom((z) => clamp(Number((z - 0.15).toFixed(2)), 0.25, 4));
+        return;
+      }
+      if (mod && e.key === '0') {
+        e.preventDefault();
+        handleFitWidth();
+        return;
+      }
+
+      if (!mod && !e.altKey) {
+        if (e.key === 'Escape') {
+          if (contextMenu) {
+            setContextMenu(null);
+            return;
+          }
+          if (quickPasteTarget) {
+            setQuickPasteTarget(null);
+            return;
+          }
+          if (pendingPdfFile) {
+            setPendingPdfFile(null);
+            return;
+          }
+        }
+        const k = e.key.toLowerCase();
+        if (k === 'p') handleSelectTool('fountain');
+        else if (k === 'b') handleSelectTool('ballpoint');
+        else if (k === 'h') handleSelectTool('highlighter');
+        else if (k === 'e') handleSelectTool('eraser');
+        else if (k === 'l') handleSelectTool('lasso');
+        else if (k === 'v') handleSelectTool('pan');
+        else if (k === 'f') handleToggleFullscreen();
+        else if (e.key === 'Delete' || e.key === 'Backspace') {
+          handleDeleteSelection();
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePanning(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [
+    handleUndo,
+    handleRedo,
+    handleFitWidth,
+    handleSelectTool,
+    handleToggleFullscreen,
+    handleDeleteSelection,
+    pendingPdfFile,
+    contextMenu,
+    quickPasteTarget,
+    activeNotebook,
+    selectedTextId,
+    selectedImageId,
+  ]);
+
+  // Ctrl + Scroll zoom
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.1 : -0.1;
+        setZoom((z) => clamp(Number((z + delta).toFixed(2)), 0.25, 4));
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [isLoaded]);
+
+  // Stroke handlers
+  const handleCommitStroke = useCallback(
+    (pageId: string, stroke: Stroke) => {
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => (p.id === pageId ? { ...p, strokes: [...p.strokes, stroke] } : p)),
+      }));
+    },
+    [mutateActiveNotebook]
+  );
+
+  const handleEraseAt = useCallback(
+    (pageId: string, x: number, y: number, isFirstInBatch: boolean) => {
+      if (isFirstInBatch && activeNotebook) {
+        eraseSnapshotRef.current = activeNotebook;
+      }
+      const radiusPage = eraserSizePx;
+
+      setNotebooks((prev) =>
+        prev.map((nb) => {
+          if (nb.id !== activeNotebookId) return nb;
+          let anyChanged = false;
+          const nextPages = nb.pages.map((p) => {
+            if (p.id !== pageId) return p;
+            if (eraserMode === 'stroke') {
+              const res = eraseStrokesByStroke(p.strokes, x, y, radiusPage, eraserHighlighterOnly);
+              if (!res.changed) return p;
+              anyChanged = true;
+              return { ...p, strokes: res.strokes };
+            } else {
+              const res = eraseStrokesPrecision(
+                p.strokes,
+                x,
+                y,
+                radiusPage,
+                eraserHighlighterOnly,
+                () => `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+              );
+              if (!res.changed) return p;
+              anyChanged = true;
+              return { ...p, strokes: res.strokes };
+            }
+          });
+          if (!anyChanged) return nb;
+          return { ...nb, pages: nextPages, updatedAt: Date.now() };
+        })
+      );
+    },
+    [activeNotebook, activeNotebookId, eraserMode, eraserSizePx, eraserHighlighterOnly]
+  );
+
+  const handleEndEraseBatch = useCallback(
+    (pageId: string) => {
+      const snap = eraseSnapshotRef.current;
+      eraseSnapshotRef.current = null;
+      if (!snap || !activeNotebook) return;
+      const before = snap.pages.find((p) => p.id === pageId)?.strokes;
+      const after = activeNotebook.pages.find((p) => p.id === pageId)?.strokes;
+      if (before !== after) {
+        setUndoStack((u) => [...u.slice(-39), snap]);
+        setRedoStack([]);
+      }
+    },
+    [activeNotebook]
+  );
+
+  // Lasso selection
+  const computeSelectionBounds = (page: NotePage, strokeIds: string[], imageIds: string[]) => {
+    const pts: Vec2[] = [];
+    for (const s of page.strokes) {
+      if (strokeIds.includes(s.id)) {
+        const b = getStrokeBounds(s);
+        pts.push({ x: b.x, y: b.y }, { x: b.x + b.width, y: b.y + b.height });
+      }
+    }
+    for (const img of page.images) {
+      if (imageIds.includes(img.id)) {
+        pts.push({ x: img.x, y: img.y }, { x: img.x + img.width, y: img.y + img.height });
+      }
+    }
+    return getPointsBounds(pts);
+  };
+
+  const handleCompleteLasso = useCallback(
+    (pageId: string, polygon: Vec2[]) => {
+      const page = activeNotebook?.pages.find((p) => p.id === pageId);
+      if (!page) return;
+      const strokeIds = page.strokes.filter((s) => isStrokeInLasso(s, polygon)).map((s) => s.id);
+      const imageIds = page.images.filter((i) => isImageInLasso(i, polygon)).map((i) => i.id);
+      if (strokeIds.length === 0 && imageIds.length === 0) {
+        setSelection(null);
+        return;
+      }
+      setSelection({
+        pageId,
+        strokeIds,
+        imageIds,
+        bounds: computeSelectionBounds(page, strokeIds, imageIds),
+      });
+    },
+    [activeNotebook]
+  );
+
+  const handleMoveSelection = useCallback(
+    (dx: number, dy: number, commit: boolean) => {
+      if (!selection || !activeNotebook) return;
+      if (!transformSnapshotRef.current && !commit) {
+        transformSnapshotRef.current = activeNotebook;
+      }
+
+      if (dx !== 0 || dy !== 0) {
+        const sSet = new Set(selection.strokeIds);
+        const iSet = new Set(selection.imageIds);
+        setNotebooks((prev) =>
+          prev.map((nb) => {
+            if (nb.id !== activeNotebookId) return nb;
+            return {
+              ...nb,
+              updatedAt: Date.now(),
+              pages: nb.pages.map((p) =>
+                p.id === selection.pageId
+                  ? {
+                      ...p,
+                      strokes: p.strokes.map((s) => (sSet.has(s.id) ? translateStroke(s, dx, dy) : s)),
+                      images: p.images.map((im) =>
+                        iSet.has(im.id) ? { ...im, x: im.x + dx, y: im.y + dy } : im
+                      ),
+                    }
+                  : p
+              ),
+            };
+          })
+        );
+        setSelection((sel) =>
+          sel
+            ? {
+                ...sel,
+                bounds: { ...sel.bounds, x: sel.bounds.x + dx, y: sel.bounds.y + dy },
+              }
+            : null
+        );
+      }
+
+      if (commit && transformSnapshotRef.current) {
+        const snap = transformSnapshotRef.current;
+        transformSnapshotRef.current = null;
+        setUndoStack((u) => [...u.slice(-39), snap]);
+        setRedoStack([]);
+      }
+    },
+    [selection, activeNotebook, activeNotebookId]
+  );
+
+  const handleScaleSelection = useCallback(
+    (ox: number, oy: number, sx: number, sy: number, commit: boolean) => {
+      if (!selection || !activeNotebook) return;
+      if (!transformSnapshotRef.current && !commit) {
+        transformSnapshotRef.current = activeNotebook;
+      }
+
+      if (sx !== 1 || sy !== 1) {
+        const sSet = new Set(selection.strokeIds);
+        const iSet = new Set(selection.imageIds);
+        setNotebooks((prev) =>
+          prev.map((nb) => {
+            if (nb.id !== activeNotebookId) return nb;
+            return {
+              ...nb,
+              updatedAt: Date.now(),
+              pages: nb.pages.map((p) => {
+                if (p.id !== selection.pageId) return p;
+                const nextStrokes = p.strokes.map((s) =>
+                  sSet.has(s.id) ? transformStroke(s, { x: ox, y: oy }, sx, sy, 0) : s
+                );
+                const nextImages = p.images.map((im) =>
+                  iSet.has(im.id)
+                    ? {
+                        ...im,
+                        x: ox + (im.x - ox) * sx,
+                        y: oy + (im.y - oy) * sy,
+                        width: Math.max(24, im.width * sx),
+                        height: Math.max(24, im.height * sy),
+                      }
+                    : im
+                );
+                const nextPage = { ...p, strokes: nextStrokes, images: nextImages };
+                setSelection((sel) =>
+                  sel
+                    ? {
+                        ...sel,
+                        bounds: computeSelectionBounds(nextPage, sel.strokeIds, sel.imageIds),
+                      }
+                    : null
+                );
+                return nextPage;
+              }),
+            };
+          })
+        );
+      }
+
+      if (commit && transformSnapshotRef.current) {
+        const snap = transformSnapshotRef.current;
+        transformSnapshotRef.current = null;
+        setUndoStack((u) => [...u.slice(-39), snap]);
+        setRedoStack([]);
+      }
+    },
+    [selection, activeNotebook, activeNotebookId]
+  );
+
+  const handleRotateSelection = useCallback(
+    (cx: number, cy: number, angleRad: number, commit: boolean) => {
+      if (!selection || !activeNotebook) return;
+      if (!transformSnapshotRef.current && !commit) {
+        transformSnapshotRef.current = activeNotebook;
+      }
+
+      if (angleRad !== 0) {
+        const sSet = new Set(selection.strokeIds);
+        const iSet = new Set(selection.imageIds);
+        const deg = (angleRad * 180) / Math.PI;
+        setNotebooks((prev) =>
+          prev.map((nb) => {
+            if (nb.id !== activeNotebookId) return nb;
+            return {
+              ...nb,
+              updatedAt: Date.now(),
+              pages: nb.pages.map((p) => {
+                if (p.id !== selection.pageId) return p;
+                const nextStrokes = p.strokes.map((s) =>
+                  sSet.has(s.id) ? transformStroke(s, { x: cx, y: cy }, 1, 1, angleRad) : s
+                );
+                const nextImages = p.images.map((im) =>
+                  iSet.has(im.id) ? { ...im, rotation: im.rotation + deg } : im
+                );
+                const nextPage = { ...p, strokes: nextStrokes, images: nextImages };
+                setSelection((sel) =>
+                  sel
+                    ? {
+                        ...sel,
+                        bounds: computeSelectionBounds(nextPage, sel.strokeIds, sel.imageIds),
+                      }
+                    : null
+                );
+                return nextPage;
+              }),
+            };
+          })
+        );
+      }
+
+      if (commit && transformSnapshotRef.current) {
+        const snap = transformSnapshotRef.current;
+        transformSnapshotRef.current = null;
+        setUndoStack((u) => [...u.slice(-39), snap]);
+        setRedoStack([]);
+      }
+    },
+    [selection, activeNotebook, activeNotebookId]
+  );
+
+  const handleRecolorSelection = useCallback(
+    (color: string) => {
+      if (!selection) return;
+      const sSet = new Set(selection.strokeIds);
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) =>
+          p.id === selection.pageId
+            ? {
+                ...p,
+                strokes: p.strokes.map((s) => (sSet.has(s.id) ? { ...s, color } : s)),
+              }
+            : p
+        ),
+      }));
+    },
+    [selection, mutateActiveNotebook]
+  );
+
+  const handleDuplicateSelection = useCallback(() => {
+    if (!selection || !activeNotebook) return;
+    const sSet = new Set(selection.strokeIds);
+    const iSet = new Set(selection.imageIds);
+    const newStrokeIds: string[] = [];
+    const newImageIds: string[] = [];
+
+    mutateActiveNotebook((nb) => ({
+      ...nb,
+      pages: nb.pages.map((p) => {
+        if (p.id !== selection.pageId) return p;
+        const dupStrokes = p.strokes
+          .filter((s) => sSet.has(s.id))
+          .map((s) => {
+            const id = `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+            newStrokeIds.push(id);
+            return { ...translateStroke(s, 24, 24), id };
+          });
+        const dupImages = p.images
+          .filter((i) => iSet.has(i.id))
+          .map((im) => {
+            const id = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+            newImageIds.push(id);
+            return { ...im, id, x: im.x + 24, y: im.y + 24, zIndex: p.images.length + 2 };
+          });
+        return {
+          ...p,
+          strokes: [...p.strokes, ...dupStrokes],
+          images: [...p.images, ...dupImages],
+        };
+      }),
+    }));
+
+    setSelection((sel) =>
+      sel
+        ? {
+            ...sel,
+            strokeIds: newStrokeIds,
+            imageIds: newImageIds,
+            bounds: { ...sel.bounds, x: sel.bounds.x + 24, y: sel.bounds.y + 24 },
+          }
+        : null
+    );
+  }, [selection, activeNotebook, mutateActiveNotebook]);
+
+  // Image insertion & manipulation
+  const insertImageFileToPage = useCallback(
+    (pageId: string, file: File, dropX?: number, dropY?: number) => {
+      if (!file.type.startsWith('image/')) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result as string;
+        const el = new Image();
+        el.onload = () => {
+          const maxW = 360;
+          const scale = el.naturalWidth > maxW ? maxW / el.naturalWidth : 1;
+          const width = Math.round(el.naturalWidth * scale);
+          const height = Math.round(el.naturalHeight * scale);
+          const imgId = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+          mutateActiveNotebook((nb) => ({
+            ...nb,
+            pages: nb.pages.map((p) => {
+              if (p.id !== pageId) return p;
+              const x = dropX !== undefined ? clamp(dropX - width * 0.5, 16, p.width - width - 16) : (p.width - width) * 0.5;
+              const y = dropY !== undefined ? clamp(dropY - height * 0.5, 16, p.height - height - 16) : 140;
+              const maxZ = p.images.reduce((m, i) => Math.max(m, i.zIndex), 0);
+              const nextImg: PageImage = {
+                id: imgId,
+                dataUrl,
+                x,
+                y,
+                width,
+                height,
+                naturalWidth: el.naturalWidth,
+                naturalHeight: el.naturalHeight,
+                rotation: 0,
+                aspectLocked: true,
+                zIndex: maxZ + 1,
+              };
+              return { ...p, images: [...p.images, nextImg] };
+            }),
+          }));
+          setActiveTool('pan');
+          setSelectedImageId(imgId);
+          setSelectedTextId(null);
+        };
+        el.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    },
+    [mutateActiveNotebook]
+  );
+
+  // Text insertion & manipulation (pasted snippets & editable text boxes)
+  const insertTextToPage = useCallback(
+    (
+      pageId: string,
+      content: string,
+      dropX?: number,
+      dropY?: number,
+      options?: {
+        cardStyle?: 'none' | 'tinted';
+        startEdit?: boolean;
+        width?: number;
+        fontSize?: number;
+        color?: string;
+      }
+    ) => {
+      const txtId = `txt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          const isDarkPaper = isDarkPageTheme(p.theme, p.customBgColor);
+          const defaultWidth = clamp(Math.max(240, Math.min(440, content.length * 8.5 + 44)), 220, 440);
+          const width = options?.width ?? defaultWidth;
+          const x =
+            dropX !== undefined
+              ? clamp(dropX - (options?.startEdit ? 16 : Math.min(width * 0.25, 100)), 20, p.width - width - 20)
+              : 84;
+          const y = dropY !== undefined ? clamp(dropY - 14, 20, p.height - 80) : 140;
+          const maxZ = (p.texts ?? []).reduce((m, t) => Math.max(m, t.zIndex), 20);
+          const nextText: PageText = {
+            id: txtId,
+            content,
+            x,
+            y,
+            width,
+            fontSize: options?.fontSize ?? 15,
+            color: options?.color ?? (isDarkPaper ? '#f8fafc' : '#0f172a'),
+            cardStyle: options?.cardStyle ?? 'none',
+            zIndex: maxZ + 1,
+          };
+          return { ...p, texts: [...(p.texts ?? []), nextText] };
+        }),
+      }));
+      setSelectedImageId(null);
+      setSelection(null);
+      setSelectedTextId(txtId);
+      setEditingTextId(options?.startEdit ? txtId : null);
+    },
+    [mutateActiveNotebook]
+  );
+
+  const pasteClonedImageToPage = useCallback(
+    (pageId: string, img: PageImage, dropX?: number, dropY?: number) => {
+      const imgId = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          const maxZ = p.images.reduce((m, i) => Math.max(m, i.zIndex), 0);
+          const x =
+            dropX !== undefined
+              ? clamp(dropX - img.width * 0.5, 16, p.width - img.width - 16)
+              : clamp(img.x + 28, 16, p.width - img.width - 16);
+          const y =
+            dropY !== undefined
+              ? clamp(dropY - img.height * 0.5, 16, p.height - img.height - 16)
+              : clamp(img.y + 28, 16, p.height - img.height - 16);
+          return {
+            ...p,
+            images: [...p.images, { ...img, id: imgId, x, y, zIndex: maxZ + 1 }],
+          };
+        }),
+      }));
+      setActiveTool('pan');
+      setSelectedImageId(imgId);
+      setSelectedTextId(null);
+    },
+    [mutateActiveNotebook]
+  );
+
+  const handleUpdateText = useCallback(
+    (pageId: string, textId: string, patch: Partial<PageText>, commit = false) => {
+      if (!transformSnapshotRef.current && !commit && activeNotebook) {
+        transformSnapshotRef.current = activeNotebook;
+      }
+      if (Object.keys(patch).length > 0) {
+        setNotebooks((prev) =>
+          prev.map((nb) => {
+            if (nb.id !== activeNotebookId) return nb;
+            return {
+              ...nb,
+              updatedAt: Date.now(),
+              pages: nb.pages.map((p) =>
+                p.id === pageId
+                  ? {
+                      ...p,
+                      texts: (p.texts ?? []).map((t) => (t.id === textId ? { ...t, ...patch } : t)),
+                    }
+                  : p
+              ),
+            };
+          })
+        );
+      }
+      if (commit && transformSnapshotRef.current) {
+        const snap = transformSnapshotRef.current;
+        transformSnapshotRef.current = null;
+        setUndoStack((u) => [...u.slice(-39), snap]);
+        setRedoStack([]);
+      }
+    },
+    [activeNotebook, activeNotebookId]
+  );
+
+  const handleDeleteText = useCallback(
+    (pageId: string, textId: string) => {
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) =>
+          p.id === pageId ? { ...p, texts: (p.texts ?? []).filter((t) => t.id !== textId) } : p
+        ),
+      }));
+      if (selectedTextId === textId) setSelectedTextId(null);
+      if (editingTextId === textId) setEditingTextId(null);
+    },
+    [mutateActiveNotebook, selectedTextId, editingTextId]
+  );
+
+  const handleDuplicateText = useCallback(
+    (pageId: string, textId: string) => {
+      const id = `txt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          const orig = (p.texts ?? []).find((t) => t.id === textId);
+          if (!orig) return p;
+          const maxZ = (p.texts ?? []).reduce((m, t) => Math.max(m, t.zIndex), 20);
+          return {
+            ...p,
+            texts: [
+              ...(p.texts ?? []),
+              { ...orig, id, x: orig.x + 24, y: orig.y + 24, zIndex: maxZ + 1 },
+            ],
+          };
+        }),
+      }));
+      setSelectedTextId(id);
+      setEditingTextId(null);
+    },
+    [mutateActiveNotebook]
+  );
+
+  const copyTextToClipboard = useCallback((txt: PageText) => {
+    internalClipboardRef.current = { type: 'text', text: { ...txt } };
+    navigator.clipboard?.writeText(txt.content).catch(() => {});
+  }, []);
+
+  const copyImageToClipboard = useCallback((img: PageImage) => {
+    internalClipboardRef.current = { type: 'image', image: { ...img } };
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      fetch(img.dataUrl)
+        .then((r) => r.blob())
+        .then((blob) => {
+          const mime = blob.type.startsWith('image/png') ? 'image/png' : blob.type;
+          if (mime) {
+            return navigator.clipboard.write([new ClipboardItem({ [mime]: blob })]);
+          }
+          return undefined;
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const handlePasteFromContextMenu = useCallback(
+    async (menu: ContextMenuState) => {
+      const { pageId, pageX, pageY } = menu;
+      let handled = false;
+
+      try {
+        if (navigator.clipboard && 'read' in navigator.clipboard) {
+          const clipItems = await navigator.clipboard.read();
+          for (const item of clipItems) {
+            const imgType = item.types.find((t) => t.startsWith('image/'));
+            if (imgType) {
+              const blob = await item.getType(imgType);
+              const file = new File([blob], 'pasted-image.png', { type: imgType });
+              insertImageFileToPage(pageId, file, pageX, pageY);
+              handled = true;
+              break;
+            }
+            if (item.types.includes('text/plain')) {
+              const blob = await item.getType('text/plain');
+              const txt = (await blob.text()).trim();
+              if (txt) {
+                insertTextToPage(pageId, txt, pageX, pageY, { cardStyle: 'tinted' });
+                handled = true;
+                break;
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback to readText or quick-paste dialog when browser denies clipboard.read()
+      }
+
+      if (!handled) {
+        try {
+          const txt = (await navigator.clipboard?.readText?.())?.trim();
+          if (txt) {
+            insertTextToPage(pageId, txt, pageX, pageY, { cardStyle: 'tinted' });
+            handled = true;
+          }
+        } catch {
+          // Ignore permission error and continue to internal clipboard / fallback modal
+        }
+      }
+
+      if (!handled && internalClipboardRef.current) {
+        const clip = internalClipboardRef.current;
+        if (clip.type === 'text') {
+          insertTextToPage(pageId, clip.text.content, pageX, pageY, {
+            cardStyle: clip.text.cardStyle,
+            width: clip.text.width,
+            fontSize: clip.text.fontSize,
+            color: clip.text.color,
+          });
+        } else {
+          pasteClonedImageToPage(pageId, clip.image, pageX, pageY);
+        }
+        handled = true;
+      }
+
+      if (!handled) {
+        setQuickPasteTarget({ pageId, x: pageX, y: pageY });
+      }
+    },
+    [insertImageFileToPage, insertTextToPage, pasteClonedImageToPage]
+  );
+
+  // Global Ctrl+V / Cmd+V paste for both images and copied PDF/web text into active page
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
+      if (isEditingText || !activeNotebook) return;
+
+      const targetPageId = activePageId || activeNotebook.pages[0]?.id;
+      if (!targetPageId) return;
+      const hoverPt =
+        lastHoverPointRef.current?.pageId === targetPageId ? lastHoverPointRef.current : undefined;
+
+      const items = e.clipboardData?.items;
+      if (items) {
+        for (const item of Array.from(items)) {
+          if (item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) {
+              e.preventDefault();
+              insertImageFileToPage(targetPageId, file, hoverPt?.x, hoverPt?.y);
+              return;
+            }
+          }
+        }
+      }
+
+      const plainText = e.clipboardData?.getData('text/plain')?.trim();
+      if (plainText) {
+        e.preventDefault();
+        insertTextToPage(targetPageId, plainText, hoverPt?.x, hoverPt?.y, { cardStyle: 'tinted' });
+        return;
+      }
+
+      if (internalClipboardRef.current) {
+        e.preventDefault();
+        const clip = internalClipboardRef.current;
+        if (clip.type === 'text') {
+          insertTextToPage(targetPageId, clip.text.content, hoverPt?.x, hoverPt?.y, {
+            cardStyle: clip.text.cardStyle,
+            width: clip.text.width,
+            fontSize: clip.text.fontSize,
+            color: clip.text.color,
+          });
+        } else {
+          pasteClonedImageToPage(targetPageId, clip.image, hoverPt?.x, hoverPt?.y);
+        }
+      }
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [activeNotebook, activePageId, insertImageFileToPage, insertTextToPage, pasteClonedImageToPage]);
+
+  const handleUpdateImage = useCallback(
+    (pageId: string, imageId: string, patch: Partial<PageImage>, commit = false) => {
+      if (!transformSnapshotRef.current && !commit && activeNotebook) {
+        transformSnapshotRef.current = activeNotebook;
+      }
+      if (Object.keys(patch).length > 0) {
+        setNotebooks((prev) =>
+          prev.map((nb) => {
+            if (nb.id !== activeNotebookId) return nb;
+            return {
+              ...nb,
+              updatedAt: Date.now(),
+              pages: nb.pages.map((p) =>
+                p.id === pageId
+                  ? {
+                      ...p,
+                      images: p.images.map((im) => (im.id === imageId ? { ...im, ...patch } : im)),
+                    }
+                  : p
+              ),
+            };
+          })
+        );
+      }
+      if (commit && transformSnapshotRef.current) {
+        const snap = transformSnapshotRef.current;
+        transformSnapshotRef.current = null;
+        setUndoStack((u) => [...u.slice(-39), snap]);
+        setRedoStack([]);
+      }
+    },
+    [activeNotebook, activeNotebookId]
+  );
+
+  const handleDeleteImage = useCallback(
+    (pageId: string, imageId: string) => {
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) =>
+          p.id === pageId ? { ...p, images: p.images.filter((i) => i.id !== imageId) } : p
+        ),
+      }));
+      if (selectedImageId === imageId) setSelectedImageId(null);
+    },
+    [mutateActiveNotebook, selectedImageId]
+  );
+
+  const handleDuplicateImage = useCallback(
+    (pageId: string, imageId: string) => {
+      const id = `img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          const orig = p.images.find((i) => i.id === imageId);
+          if (!orig) return p;
+          const maxZ = p.images.reduce((m, i) => Math.max(m, i.zIndex), 0);
+          return {
+            ...p,
+            images: [...p.images, { ...orig, id, x: orig.x + 24, y: orig.y + 24, zIndex: maxZ + 1 }],
+          };
+        }),
+      }));
+      setSelectedImageId(id);
+    },
+    [mutateActiveNotebook]
+  );
+
+  const handleReorderImage = useCallback(
+    (pageId: string, imageId: string, dir: 'forward' | 'backward') => {
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => {
+          if (p.id !== pageId) return p;
+          const sorted = [...p.images].sort((a, b) => a.zIndex - b.zIndex);
+          const idx = sorted.findIndex((i) => i.id === imageId);
+          if (idx === -1) return p;
+          const swapIdx = dir === 'forward' ? idx + 1 : idx - 1;
+          if (swapIdx < 0 || swapIdx >= sorted.length) return p;
+          const next = [...sorted];
+          const tmp = next[idx];
+          next[idx] = next[swapIdx];
+          next[swapIdx] = tmp;
+          return {
+            ...p,
+            images: next.map((im, i) => ({ ...im, zIndex: i + 1 })),
+          };
+        }),
+      }));
+    },
+    [mutateActiveNotebook]
+  );
+
+  // Page operations
+  const handleSelectPageFromSidebar = (pageId: string) => {
+    setActivePageId(pageId);
+    const el = pageRefs.current[pageId];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleAddBlankPage = () => {
+    if (!activeNotebook) return;
+    const refPage = activeNotebook.pages.find((p) => p.id === activePageId) ?? activeNotebook.pages[0];
+    const newPage: NotePage = {
+      id: `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      width: STANDARD_PAGE_WIDTH,
+      height: STANDARD_PAGE_HEIGHT,
+      template: refPage?.template ?? activeNotebook.defaultTemplate,
+      theme: refPage?.theme ?? activeNotebook.defaultTheme,
+      customBgColor: refPage?.customBgColor ?? activeNotebook.defaultCustomBgColor,
+      strokes: [],
+      images: [],
+    };
+    mutateActiveNotebook((nb) => ({
+      ...nb,
+      pages: [...nb.pages, newPage],
+    }));
+    setActivePageId(newPage.id);
+    window.setTimeout(() => {
+      pageRefs.current[newPage.id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const handleDuplicatePage = (pageId: string) => {
+    const newId = `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    mutateActiveNotebook((nb) => {
+      const idx = nb.pages.findIndex((p) => p.id === pageId);
+      if (idx === -1) return nb;
+      const orig = nb.pages[idx];
+      const copy: NotePage = {
+        ...orig,
+        id: newId,
+        strokes: orig.strokes.map((s) => ({ ...s, id: `${s.id}-c-${Math.random().toString(36).slice(2, 5)}` })),
+        images: orig.images.map((im) => ({ ...im, id: `${im.id}-c-${Math.random().toString(36).slice(2, 5)}` })),
+        texts: (orig.texts ?? []).map((tx) => ({
+          ...tx,
+          id: `${tx.id}-c-${Math.random().toString(36).slice(2, 5)}`,
+        })),
+      };
+      const pages = [...nb.pages];
+      pages.splice(idx + 1, 0, copy);
+      return { ...nb, pages };
+    });
+    setActivePageId(newId);
+  };
+
+  const handleDeletePage = (pageId: string) => {
+    if (!activeNotebook || activeNotebook.pages.length <= 1) return;
+    const idx = activeNotebook.pages.findIndex((p) => p.id === pageId);
+    const nextFallback = activeNotebook.pages[idx === 0 ? 1 : idx - 1]?.id ?? '';
+    mutateActiveNotebook((nb) => ({
+      ...nb,
+      pages: nb.pages.filter((p) => p.id !== pageId),
+    }));
+    if (activePageId === pageId) setActivePageId(nextFallback);
+  };
+
+  const handleMovePage = (pageId: string, dir: 'up' | 'down') => {
+    mutateActiveNotebook((nb) => {
+      const idx = nb.pages.findIndex((p) => p.id === pageId);
+      if (idx === -1) return nb;
+      const swap = dir === 'up' ? idx - 1 : idx + 1;
+      if (swap < 0 || swap >= nb.pages.length) return nb;
+      const pages = [...nb.pages];
+      [pages[idx], pages[swap]] = [pages[swap], pages[idx]];
+      return { ...nb, pages };
+    });
+  };
+
+  const handleChangeTemplate = (template: PageTemplate) => {
+    mutateActiveNotebook((nb) => ({
+      ...nb,
+      defaultTemplate: applyTemplateGlobally ? template : nb.defaultTemplate,
+      pages: nb.pages.map((p) =>
+        applyTemplateGlobally || p.id === activePageId ? { ...p, template } : p
+      ),
+    }));
+  };
+
+  const handleChangeTheme = (theme: PageTheme, customColor?: string) => {
+    mutateActiveNotebook((nb) => ({
+      ...nb,
+      defaultTheme: applyTemplateGlobally ? theme : nb.defaultTheme,
+      defaultCustomBgColor:
+        applyTemplateGlobally && theme === 'custom' && customColor
+          ? customColor
+          : nb.defaultCustomBgColor,
+      pages: nb.pages.map((p) =>
+        applyTemplateGlobally || p.id === activePageId
+          ? {
+              ...p,
+              theme,
+              customBgColor:
+                theme === 'custom' ? customColor ?? p.customBgColor ?? '#1b2434' : p.customBgColor,
+            }
+          : p
+      ),
+    }));
+  };
+
+  // Notebook library, PDF import/export, .note backup
+  const handleCreateNotebook = async (
+    title: string,
+    template: PageTemplate,
+    theme: PageTheme,
+    customBgColor?: string
+  ) => {
+    const nb = createBlankNotebook(title, template, theme, customBgColor);
+    await saveNotebook(nb);
+    setNotebooks((prev) => [nb, ...prev]);
+    setActiveNotebookId(nb.id);
+    setActivePageId(nb.pages[0].id);
+    setUndoStack([]);
+    setRedoStack([]);
+  };
+
+  const handleDeleteNotebook = async (id: string) => {
+    if (notebooks.length <= 1) return;
+    await deleteNotebookById(id);
+    const remaining = notebooks.filter((n) => n.id !== id);
+    setNotebooks(remaining);
+    if (activeNotebookId === id && remaining[0]) {
+      setActiveNotebookId(remaining[0].id);
+      setActivePageId(remaining[0].pages[0]?.id ?? '');
+    }
+  };
+
+  const handleImportPdf = async (file: File, target: 'new' | 'append') => {
+    setIsImportingPdf(true);
+    setImportNotice(null);
+    try {
+      const { pages } = await importPdfFileToPages(file, 'pure-white');
+      if (pages.length === 0) {
+        setImportNotice('This PDF has no renderable pages.');
+        return;
+      }
+
+      const firstPageId = pages[0].id;
+      if (target === 'new') {
+        const nb: Notebook = {
+          id: `nb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          title: file.name.replace(/\.pdf$/i, ''),
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          defaultTemplate: 'blank',
+          defaultTheme: 'pure-white',
+          pages,
+        };
+        await saveNotebook(nb);
+        setNotebooks((prev) => [nb, ...prev]);
+        setActiveNotebookId(nb.id);
+        setActivePageId(firstPageId);
+        setUndoStack([]);
+        setRedoStack([]);
+        setSelection(null);
+        setSelectedImageId(null);
+        setActiveTool('fountain');
+        window.setTimeout(() => {
+          viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        }, 60);
+      } else {
+        mutateActiveNotebook((nb) => ({
+          ...nb,
+          pages: [...nb.pages, ...pages],
+        }));
+        setActivePageId(firstPageId);
+        setSelection(null);
+        setSelectedImageId(null);
+        setActiveTool('fountain');
+        window.setTimeout(() => {
+          pageRefs.current[firstPageId]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      }
+    } catch (err) {
+      setImportNotice(err instanceof Error ? err.message : 'Unable to import PDF file.');
+    } finally {
+      setIsImportingPdf(false);
+    }
+  };
+
+  const handleExportPdf = async (pageIds?: string[]) => {
+    if (!activeNotebook) return;
+    setIsExportingPdf(true);
+    try {
+      const bytes = await exportNotebookToPdf(activeNotebook, pageIds);
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+      const safeName = (activeNotebook.title || 'vellum-note').replace(/[^a-z0-9-_]+/gi, '_');
+      downloadBlob(blob, `${safeName}.pdf`);
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handleExportNoteBackup = async () => {
+    if (!activeNotebook) return;
+    const payload = await createNotebookBackupPayload(activeNotebook);
+    const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+    const safeName = (activeNotebook.title || 'notebook').replace(/[^a-z0-9-_]+/gi, '_');
+    downloadBlob(blob, `${safeName}.note`);
+  };
+
+  const handleImportNoteBackup = async (file: File) => {
+    const text = await file.text();
+    const parsed = JSON.parse(text) as NotebookBackupPayload;
+    const restored = await restoreNotebookBackupPayload(parsed);
+    setNotebooks((prev) => [restored, ...prev]);
+    setActiveNotebookId(restored.id);
+    setActivePageId(restored.pages[0]?.id ?? '');
+    setUndoStack([]);
+    setRedoStack([]);
+  };
+
+  // Viewport drag panning (Spacebar + Drag or Pan Tool)
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!spacePanning && activeTool !== 'pan' && e.button !== 1) return;
+    const vp = viewportRef.current;
+    if (!vp) return;
+    // Allow clicking images inside pan mode without hijacking
+    if ((e.target as HTMLElement).closest('[data-testid^="page-image-"]')) return;
+    panDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: vp.scrollLeft,
+      scrollTop: vp.scrollTop,
+    };
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    const vp = viewportRef.current;
+    if (!drag || !vp) return;
+    vp.scrollLeft = drag.scrollLeft - (e.clientX - drag.startX);
+    vp.scrollTop = drag.scrollTop - (e.clientY - drag.startY);
+  };
+
+  const handleViewportPointerUp = () => {
+    panDragRef.current = null;
+  };
+
+  const handleClearSelection = useCallback(() => setSelection(null), []);
+
+  const handleDropImageFiles = useCallback(
+    (pid: string, files: File[], x: number, y: number) => {
+      files.forEach((f) => insertImageFileToPage(pid, f, x, y));
+    },
+    [insertImageFileToPage]
+  );
+
+  const handleDropPdfFiles = useCallback((files: File[]) => {
+    if (files[0]) setPendingPdfFile(files[0]);
+  }, []);
+
+  const handleViewportDragOver = (e: React.DragEvent<HTMLElement>) => {
+    if (e.dataTransfer.types.includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  const handleViewportDrop = (e: React.DragEvent<HTMLElement>) => {
+    if (!e.dataTransfer.files?.length || !activeNotebook) return;
+    e.preventDefault();
+    const allFiles = Array.from(e.dataTransfer.files);
+    const pdfFile = allFiles.find(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (pdfFile) {
+      setPendingPdfFile(pdfFile);
+    }
+    const imgFiles = allFiles.filter((f) => f.type.startsWith('image/'));
+    if (imgFiles.length > 0) {
+      const targetPageId = activePageId || activeNotebook.pages[0]?.id;
+      if (targetPageId) {
+        imgFiles.forEach((f) => insertImageFileToPage(targetPageId, f));
+      }
+    }
+  };
+
+  if (!isLoaded || !activeNotebook) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-[#0b0f17] text-slate-300 text-sm">
+        Loading workspace...
+      </div>
+    );
+  }
+
+  const activePageIdx = Math.max(
+    0,
+    activeNotebook.pages.findIndex((p) => p.id === activePageId)
+  );
+
+  return (
+    <div
+      data-testid="vellum-app"
+      data-active-tool={activeTool}
+      data-active-notebook={activeNotebook.id}
+      className="h-screen w-screen flex flex-col overflow-hidden bg-[#eceef3] dark:bg-[#0a0c10] text-zinc-900 dark:text-zinc-100"
+    >
+      <TopToolbar
+        notebookTitle={activeNotebook.title}
+        onRenameNotebook={(title) => mutateActiveNotebook((nb) => ({ ...nb, title }), false)}
+        pageNumber={activePageIdx + 1}
+        pageCount={activeNotebook.pages.length}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((o) => !o)}
+        onOpenDrawer={() => setDrawerOpen(true)}
+        uiDark={uiDark}
+        onToggleUiDark={() => setUiDark((d) => !d)}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        zoom={zoom}
+        onZoomIn={() => setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.25, 4))}
+        onZoomOut={() => setZoom((z) => clamp(Number((z - 0.15).toFixed(2)), 0.25, 4))}
+        onResetZoom={() => setZoom(1)}
+        onFitWidth={handleFitWidth}
+        onExportPdf={() => handleExportPdf()}
+        isExportingPdf={isExportingPdf}
+        activeTool={activeTool}
+        onSelectTool={handleSelectTool}
+        penColor={penColor}
+        onChangeColor={setPenColor}
+        penWidthMm={penWidthMm}
+        onChangeWidthMm={handleChangeWidthMm}
+        penOpacity={penOpacity}
+        onChangeOpacity={setPenOpacity}
+        shapeSnapEnabled={shapeSnapEnabled}
+        onToggleShapeSnap={() => setShapeSnapEnabled((s) => !s)}
+        eraserMode={eraserMode}
+        onChangeEraserMode={setEraserMode}
+        eraserSizePx={eraserSizePx}
+        onChangeEraserSizePx={setEraserSizePx}
+        eraserHighlighterOnly={eraserHighlighterOnly}
+        onToggleEraserHighlighterOnly={() => setEraserHighlighterOnly((h) => !h)}
+        canUndo={undoStack.length > 0}
+        canRedo={redoStack.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onInsertImageFile={(file) => insertImageFileToPage(activePageId || activeNotebook.pages[0].id, file)}
+        onSelectPdfFile={(file) => setPendingPdfFile(file)}
+        isImportingPdf={isImportingPdf}
+        selectedImageId={selectedImageId}
+        onFinishImageEditing={() => {
+          setSelectedImageId(null);
+          setActiveTool('fountain');
+        }}
+        onDeleteSelectedImage={handleDeleteSelection}
+        selection={selection}
+        onRecolorSelection={handleRecolorSelection}
+        onDuplicateSelection={handleDuplicateSelection}
+        onDeleteSelection={handleDeleteSelection}
+        pwaButton={<PWAInstallButton />}
+      />
+
+      {/* Main Workspace Area: Collapsible Left Sidebar + Multi-Page Canvas Viewport */}
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        <PageSidebar
+          isOpen={sidebarOpen}
+          pages={activeNotebook.pages}
+          activePageId={activePageId}
+          applyGlobally={applyTemplateGlobally}
+          isImportingPdf={isImportingPdf}
+          onToggleApplyGlobally={setApplyTemplateGlobally}
+          onSelectPage={handleSelectPageFromSidebar}
+          onAddBlankPage={handleAddBlankPage}
+          onAppendPdfFile={(file) => handleImportPdf(file, 'append')}
+          onDuplicatePage={handleDuplicatePage}
+          onDeletePage={handleDeletePage}
+          onMovePage={handleMovePage}
+          onChangeTemplate={handleChangeTemplate}
+          onChangeTheme={handleChangeTheme}
+        />
+
+        <main
+          ref={viewportRef}
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={handleViewportPointerUp}
+          onPointerCancel={handleViewportPointerUp}
+          onDragOver={handleViewportDragOver}
+          onDrop={handleViewportDrop}
+          className={`flex-1 overflow-auto vellum-scroll px-4 sm:px-8 py-6 sm:py-8 ${
+            spacePanning ? 'cursor-grab active:cursor-grabbing' : ''
+          }`}
+        >
+          {activeNotebook.pages.map((page, idx) => (
+            <div
+              key={page.id}
+              ref={(el) => {
+                pageRefs.current[page.id] = el;
+              }}
+              className="mx-auto w-fit mb-10 last:mb-0"
+            >
+              <PageCanvas
+                page={page}
+                pageNumber={idx + 1}
+                isActivePage={page.id === activePageId}
+                zoom={zoom}
+                activeTool={activeTool}
+                penColor={penColor}
+                penWidthMm={penWidthMm}
+                penOpacity={penOpacity}
+                shapeSnapEnabled={shapeSnapEnabled}
+                eraserMode={eraserMode}
+                eraserSizePx={eraserSizePx}
+                eraserHighlighterOnly={eraserHighlighterOnly}
+                spacePanning={spacePanning}
+                selectedImageId={selectedImageId}
+                selectedTextId={selectedTextId}
+                editingTextId={editingTextId}
+                selection={selection}
+                onActivatePage={setActivePageId}
+                onCommitStroke={handleCommitStroke}
+                onEraseAt={handleEraseAt}
+                onEndEraseBatch={handleEndEraseBatch}
+                onCompleteLasso={handleCompleteLasso}
+                onClearSelection={handleClearSelection}
+                onSelectImage={(id) => {
+                  setSelectedImageId(id);
+                  if (id) {
+                    setSelectedTextId(null);
+                    setEditingTextId(null);
+                  }
+                }}
+                onUpdateImage={handleUpdateImage}
+                onDeleteImage={handleDeleteImage}
+                onDuplicateImage={handleDuplicateImage}
+                onReorderImage={handleReorderImage}
+                onSelectText={(id) => {
+                  setSelectedTextId(id);
+                  if (id) setSelectedImageId(null);
+                }}
+                onStartEditText={(id) => {
+                  setSelectedTextId(id);
+                  setEditingTextId(id);
+                }}
+                onStopEditText={() => setEditingTextId(null)}
+                onUpdateText={(pid, tid, patch, commit) => handleUpdateText(pid, tid, patch, commit)}
+                onDeleteText={handleDeleteText}
+                onDuplicateText={handleDuplicateText}
+                onOpenContextMenu={(menu) => setContextMenu(menu)}
+                onHoverPagePoint={(pid, pt) => {
+                  lastHoverPointRef.current = { pageId: pid, x: pt.x, y: pt.y };
+                }}
+                onDropImageFiles={handleDropImageFiles}
+                onDropPdfFiles={handleDropPdfFiles}
+                onMoveSelection={handleMoveSelection}
+                onScaleSelection={handleScaleSelection}
+                onRotateSelection={handleRotateSelection}
+              />
+            </div>
+          ))}
+        </main>
+      </div>
+
+      {/* PDF Import Target Choice Dialog (triggered by Toolbar PDF button or Canvas Drag-and-Drop) */}
+      {pendingPdfFile && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pdf-import-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#141821] border border-zinc-200 dark:border-white/[0.09] shadow-2xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="pdf-import-dialog-title"
+                  className="font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100"
+                >
+                  Import PDF Document
+                </h2>
+                <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400 truncate max-w-[320px] tabular-nums">
+                  {pendingPdfFile.name} · {Math.max(1, Math.round(pendingPdfFile.size / 1024))} KB
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Cancel PDF import"
+                onClick={() => setPendingPdfFile(null)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="pdf-choice-append"
+                onClick={() => {
+                  const file = pendingPdfFile;
+                  setPendingPdfFile(null);
+                  handleImportPdf(file, 'append');
+                }}
+                className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold transition-colors"
+              >
+                <FilePlus2 className="w-4 h-4" />
+                <span>Append to Current</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="pdf-choice-new"
+                onClick={() => {
+                  const file = pendingPdfFile;
+                  setPendingPdfFile(null);
+                  handleImportPdf(file, 'new');
+                }}
+                className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.11] text-zinc-800 dark:text-zinc-100 text-xs font-medium transition-colors"
+              >
+                <FolderPlus className="w-4 h-4 text-sky-500" />
+                <span>New Notebook</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Non-intrusive Import Error Banner */}
+      {importNotice && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-rose-950/95 text-rose-100 border border-rose-500/40 shadow-xl text-xs"
+        >
+          <span>{importNotice}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setImportNotice(null)}
+            className="p-0.5 rounded hover:bg-rose-800/60"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Non-intrusive Importing Pill */}
+      {isImportingPdf && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/95 text-sky-300 border border-sky-500/40 shadow-xl text-xs font-medium">
+          <FileUp className="w-3.5 h-3.5 animate-pulse" />
+          <span>Importing PDF pages...</span>
+        </div>
+      )}
+
+      <NotebookDrawer
+        isOpen={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        notebooks={notebooks}
+        activeNotebookId={activeNotebook.id}
+        activeNotebook={activeNotebook}
+        onSelectNotebook={(id) => {
+          setActiveNotebookId(id);
+          const found = notebooks.find((n) => n.id === id);
+          setActivePageId(found?.pages[0]?.id ?? '');
+          setUndoStack([]);
+          setRedoStack([]);
+          setSelection(null);
+          setSelectedImageId(null);
+        }}
+        onCreateNotebook={handleCreateNotebook}
+        onDeleteNotebook={handleDeleteNotebook}
+        onImportPdf={handleImportPdf}
+        onExportNoteBackup={handleExportNoteBackup}
+        onImportNoteBackup={handleImportNoteBackup}
+        onExportSelectedPdf={handleExportPdf}
+      />
+
+      <input
+        ref={contextImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          const pos = contextInsertPosRef.current;
+          if (f && activeNotebook) {
+            const targetPid = pos?.pageId || activePageId || activeNotebook.pages[0]?.id;
+            if (targetPid) insertImageFileToPage(targetPid, f, pos?.x, pos?.y);
+          }
+          contextInsertPosRef.current = null;
+          e.target.value = '';
+        }}
+      />
+
+      <input
+        ref={contextPdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) setPendingPdfFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      <CanvasContextMenu
+        menu={contextMenu}
+        hitText={
+          contextMenu?.hitTextId
+            ? activeNotebook.pages
+                .find((p) => p.id === contextMenu.pageId)
+                ?.texts?.find((t) => t.id === contextMenu.hitTextId) ?? null
+            : null
+        }
+        hitImage={
+          contextMenu?.hitImageId
+            ? activeNotebook.pages
+                .find((p) => p.id === contextMenu.pageId)
+                ?.images.find((i) => i.id === contextMenu.hitImageId) ?? null
+            : null
+        }
+        hasSelection={Boolean(selection)}
+        onClose={() => setContextMenu(null)}
+        onPasteAtCursor={() => {
+          if (contextMenu) void handlePasteFromContextMenu(contextMenu);
+        }}
+        onOpenQuickPaste={() => {
+          if (contextMenu) {
+            setQuickPasteTarget({ pageId: contextMenu.pageId, x: contextMenu.pageX, y: contextMenu.pageY });
+          }
+        }}
+        onAddTextBox={() => {
+          if (contextMenu) {
+            insertTextToPage(contextMenu.pageId, '', contextMenu.pageX, contextMenu.pageY, {
+              cardStyle: 'none',
+              startEdit: true,
+              width: 260,
+            });
+          }
+        }}
+        onTriggerInsertImage={() => {
+          if (contextMenu) {
+            contextInsertPosRef.current = {
+              pageId: contextMenu.pageId,
+              x: contextMenu.pageX,
+              y: contextMenu.pageY,
+            };
+          }
+          contextImageInputRef.current?.click();
+        }}
+        onTriggerImportPdf={() => {
+          contextPdfInputRef.current?.click();
+        }}
+        onEditText={(textId) => {
+          setSelectedTextId(textId);
+          setEditingTextId(textId);
+        }}
+        onCopyText={copyTextToClipboard}
+        onDuplicateText={(textId) => {
+          if (contextMenu) handleDuplicateText(contextMenu.pageId, textId);
+        }}
+        onDeleteText={(textId) => {
+          if (contextMenu) handleDeleteText(contextMenu.pageId, textId);
+        }}
+        onSelectImage={(imageId) => {
+          setActiveTool('pan');
+          setSelectedImageId(imageId);
+          setSelectedTextId(null);
+        }}
+        onCopyImage={copyImageToClipboard}
+        onDuplicateImage={(imageId) => {
+          if (contextMenu) handleDuplicateImage(contextMenu.pageId, imageId);
+        }}
+        onDeleteImage={(imageId) => {
+          if (contextMenu) handleDeleteImage(contextMenu.pageId, imageId);
+        }}
+        onDuplicateSelection={handleDuplicateSelection}
+        onDeleteSelection={handleDeleteSelection}
+        onAddBlankPage={handleAddBlankPage}
+        onFitWidth={handleFitWidth}
+      />
+
+      <QuickPasteDialog
+        isOpen={Boolean(quickPasteTarget)}
+        onClose={() => setQuickPasteTarget(null)}
+        onSubmitText={(txt, asCard) => {
+          if (!quickPasteTarget) return;
+          insertTextToPage(quickPasteTarget.pageId, txt, quickPasteTarget.x, quickPasteTarget.y, {
+            cardStyle: asCard ? 'tinted' : 'none',
+          });
+        }}
+        onPasteImageFile={(file) => {
+          if (!quickPasteTarget) return;
+          insertImageFileToPage(quickPasteTarget.pageId, file, quickPasteTarget.x, quickPasteTarget.y);
+        }}
+      />
+
+      <OfflineIndicator />
+    </div>
+  );
+}
