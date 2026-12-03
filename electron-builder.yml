@@ -8,6 +8,7 @@ files:
   - public/pwa-512x512.png
   - package.json
 asar: true
+publish: null
 win:
   target:
     - target: nsis
