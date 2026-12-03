@@ -91,3 +91,21 @@ test('exports notebook page with custom background color and ruled template to P
   assert.equal(loaded.getPageCount(), 1);
   assert.ok(outBytes.byteLength > 1000);
 });
+
+test('exports custom page size (A4 landscape) with matching PDF dimensions', async () => {
+  const notebook = createWelcomeNotebook();
+  notebook.pages = [
+    {
+      ...notebook.pages[0],
+      width: 1123,
+      height: 794,
+      template: 'cornell',
+    },
+  ];
+
+  const outBytes = await exportNotebookToPdf(notebook);
+  const loaded = await PDFDocument.load(outBytes);
+  const size = loaded.getPage(0).getSize();
+  assert.equal(Math.round(size.width), Math.round(1123 * 0.75));
+  assert.equal(Math.round(size.height), Math.round(794 * 0.75));
+});

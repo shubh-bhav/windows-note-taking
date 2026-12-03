@@ -1248,10 +1248,18 @@ export default function App() {
   const handleAddBlankPage = () => {
     if (!activeNotebook) return;
     const refPage = activeNotebook.pages.find((p) => p.id === activePageId) ?? activeNotebook.pages[0];
+    const width =
+      refPage && !refPage.pdfRef
+        ? refPage.width
+        : activeNotebook.defaultPageWidth ?? STANDARD_PAGE_WIDTH;
+    const height =
+      refPage && !refPage.pdfRef
+        ? refPage.height
+        : activeNotebook.defaultPageHeight ?? STANDARD_PAGE_HEIGHT;
     const newPage: NotePage = {
       id: `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      width: STANDARD_PAGE_WIDTH,
-      height: STANDARD_PAGE_HEIGHT,
+      width,
+      height,
       template: refPage?.template ?? activeNotebook.defaultTemplate,
       theme: refPage?.theme ?? activeNotebook.defaultTheme,
       customBgColor: refPage?.customBgColor ?? activeNotebook.defaultCustomBgColor,
@@ -1345,14 +1353,29 @@ export default function App() {
     }));
   };
 
+  const handleChangePageSize = (width: number, height: number) => {
+    mutateActiveNotebook((nb) => ({
+      ...nb,
+      defaultPageWidth: applyTemplateGlobally ? width : nb.defaultPageWidth,
+      defaultPageHeight: applyTemplateGlobally ? height : nb.defaultPageHeight,
+      pages: nb.pages.map((p) => {
+        if (p.pdfRef) return p;
+        return applyTemplateGlobally || p.id === activePageId
+          ? { ...p, width, height }
+          : p;
+      }),
+    }));
+  };
+
   // Notebook library, PDF import/export, .note backup
   const handleCreateNotebook = async (
     title: string,
     template: PageTemplate,
     theme: PageTheme,
-    customBgColor?: string
+    customBgColor?: string,
+    pageSize?: { width: number; height: number }
   ) => {
-    const nb = createBlankNotebook(title, template, theme, customBgColor);
+    const nb = createBlankNotebook(title, template, theme, customBgColor, pageSize);
     await saveNotebook(nb);
     setNotebooks((prev) => [nb, ...prev]);
     setActiveNotebookId(nb.id);
@@ -1617,6 +1640,7 @@ export default function App() {
           onMovePage={handleMovePage}
           onChangeTemplate={handleChangeTemplate}
           onChangeTheme={handleChangeTheme}
+          onChangePageSize={handleChangePageSize}
         />
 
         <main

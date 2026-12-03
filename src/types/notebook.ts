@@ -92,6 +92,8 @@ export interface Notebook {
   defaultTemplate: PageTemplate;
   defaultTheme: PageTheme;
   defaultCustomBgColor?: string;
+  defaultPageWidth?: number;
+  defaultPageHeight?: number;
   pages: NotePage[];
 }
 

@@ -300,9 +300,12 @@ export function createBlankNotebook(
   title: string,
   template: Notebook['defaultTemplate'] = 'dotted',
   theme: Notebook['defaultTheme'] = 'pitch-black',
-  customBgColor?: string
+  customBgColor?: string,
+  pageSize?: { width: number; height: number }
 ): Notebook {
   const now = Date.now();
+  const pageWidth = pageSize?.width ?? STANDARD_PAGE_WIDTH;
+  const pageHeight = pageSize?.height ?? STANDARD_PAGE_HEIGHT;
   return {
     id: `nb-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     title,
@@ -311,11 +314,13 @@ export function createBlankNotebook(
     defaultTemplate: template,
     defaultTheme: theme,
     defaultCustomBgColor: customBgColor,
+    defaultPageWidth: pageWidth,
+    defaultPageHeight: pageHeight,
     pages: [
       {
         id: `page-${now.toString(36)}-1`,
-        width: STANDARD_PAGE_WIDTH,
-        height: STANDARD_PAGE_HEIGHT,
+        width: pageWidth,
+        height: pageHeight,
         template,
         theme,
         customBgColor,

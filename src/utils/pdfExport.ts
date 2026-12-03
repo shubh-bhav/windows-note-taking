@@ -2,6 +2,7 @@ import { degrees, PDFDocument, PDFFont, rgb, StandardFonts } from 'pdf-lib';
 import { strokeToSvgPath } from '../engine/inkEngine';
 import { Notebook, PageImage, PageText } from '../types/notebook';
 import { getPagePalette, isDarkPageTheme } from './pageColor';
+import { getCornellLayout } from './pageSizes';
 import { getPdfAsset } from './storage';
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -196,10 +197,11 @@ export async function exportNotebookToPdf(
           }
         }
       } else if (page.template === 'cornell') {
-        const headerY = 108 * scaleToPdf;
-        const cueX = 210 * scaleToPdf;
-        const summaryY = (page.height - 150) * scaleToPdf;
-        const step = 30 * scaleToPdf;
+        const cornell = getCornellLayout(page.width, page.height);
+        const headerY = cornell.headerY * scaleToPdf;
+        const cueX = cornell.cueX * scaleToPdf;
+        const summaryY = cornell.summaryY * scaleToPdf;
+        const step = cornell.lineStep * scaleToPdf;
 
         for (let y = headerY + step; y < summaryY; y += step) {
           pdfPage.drawLine({

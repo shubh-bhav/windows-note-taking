@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -11,7 +11,16 @@ import {
 import { strokeToSvgPath } from '../engine/inkEngine';
 import { NotePage, PageTemplate, PageTheme } from '../types/notebook';
 import { normalizeHexColor } from '../utils/pageColor';
+import {
+  PAGE_SIZE_PRESETS,
+  PageOrientation,
+  PageSizeId,
+  detectPageSize,
+  formatPageSizeSummary,
+  getDimensionsForPreset,
+} from '../utils/pageSizes';
 import { PageBackground } from './PageBackground';
+import { StudioSelect, StudioSelectOption } from './StudioSelect';
 
 interface PageSidebarProps {
   isOpen: boolean;
@@ -28,6 +37,7 @@ interface PageSidebarProps {
   onMovePage: (pageId: string, dir: 'up' | 'down') => void;
   onChangeTemplate: (template: PageTemplate) => void;
   onChangeTheme: (theme: PageTheme, customColor?: string) => void;
+  onChangePageSize: (width: number, height: number) => void;
 }
 
 const TEMPLATES: Array<{ id: PageTemplate; label: string }> = [
@@ -105,6 +115,25 @@ const TemplateMiniGlyph: React.FC<{ template: PageTemplate }> = ({ template }) =
   );
 };
 
+const SizeAspectGlyph: React.FC<{ ratio: number }> = ({ ratio }) => {
+  const w = ratio >= 1 ? 12 : Math.max(6.5, Math.round(12 * ratio));
+  const h = ratio >= 1 ? Math.max(6.5, Math.round(12 / ratio)) : 12;
+  return (
+    <svg viewBox="0 0 14 14" className="w-3.5 h-3.5" aria-hidden="true">
+      <rect
+        x={(14 - w) / 2}
+        y={(14 - h) / 2}
+        width={w}
+        height={h}
+        rx="1.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+    </svg>
+  );
+};
+
 export const PageSidebar: React.FC<PageSidebarProps> = ({
   isOpen,
   pages,
@@ -120,6 +149,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = ({
   onMovePage,
   onChangeTemplate,
   onChangeTheme,
+  onChangePageSize,
 }) => {
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
@@ -127,11 +157,53 @@ export const PageSidebar: React.FC<PageSidebarProps> = ({
   const [customPanelOpen, setCustomPanelOpen] = useState(false);
   const [hexDraft, setHexDraft] = useState(currentCustomHex);
 
+  const detectedSize = activePage
+    ? detectPageSize(activePage.width, activePage.height)
+    : { presetId: 'letter' as const, orientation: 'portrait' as PageOrientation };
+
+  const sizeOptions = useMemo<Array<StudioSelectOption<PageSizeId | 'custom'>>>(() => {
+    const base: Array<StudioSelectOption<PageSizeId | 'custom'>> = PAGE_SIZE_PRESETS.map((p) => {
+      const dims = getDimensionsForPreset(p.id);
+      return {
+        value: p.id,
+        label: p.label,
+        hint: p.dimensionHint,
+        icon: <SizeAspectGlyph ratio={dims.width / dims.height} />,
+      };
+    });
+    if (detectedSize.presetId === 'custom' && activePage) {
+      base.push({
+        value: 'custom',
+        label: activePage.pdfRef ? 'PDF Original' : 'Custom Size',
+        hint: `${Math.round(activePage.width)}×${Math.round(activePage.height)}`,
+        icon: <SizeAspectGlyph ratio={activePage.width / activePage.height} />,
+      });
+    }
+    return base;
+  }, [detectedSize.presetId, activePage]);
+
   useEffect(() => {
     setHexDraft(currentCustomHex);
   }, [currentCustomHex]);
 
   if (!isOpen) return null;
+
+  const isPdfLockedPage = Boolean(activePage?.pdfRef);
+  const isSquarePage = Boolean(
+    activePage && Math.abs(activePage.width - activePage.height) <= 2
+  );
+
+  const handleSelectSizePreset = (val: PageSizeId | 'custom') => {
+    if (val === 'custom' || isPdfLockedPage) return;
+    const dims = getDimensionsForPreset(val);
+    onChangePageSize(dims.width, dims.height);
+  };
+
+  const handleSetOrientation = (nextOrientation: PageOrientation) => {
+    if (!activePage || isPdfLockedPage || isSquarePage) return;
+    if (detectedSize.orientation === nextOrientation) return;
+    onChangePageSize(activePage.height, activePage.width);
+  };
 
   return (
     <aside
@@ -317,6 +389,84 @@ export const PageSidebar: React.FC<PageSidebarProps> = ({
                 />
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Page Size & Orientation */}
+        {activePage && (
+          <div className="pt-2.5 border-t border-zinc-200/70 dark:border-white/[0.06] space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap shrink-0">
+                Page Size
+              </span>
+              <span
+                data-testid="sidebar-page-size-readout"
+                title={formatPageSizeSummary(activePage.width, activePage.height)}
+                className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500 whitespace-nowrap shrink-0"
+              >
+                {Math.round(activePage.width)} × {Math.round(activePage.height)} px
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <StudioSelect
+                ariaLabel="Current page size"
+                testId="sidebar-page-size-select"
+                disabled={isPdfLockedPage}
+                value={detectedSize.presetId}
+                options={sizeOptions}
+                onChange={handleSelectSizePreset}
+              />
+
+              <div
+                role="group"
+                aria-label="Page orientation"
+                className="flex items-center gap-0.5 p-0.5 rounded-xl bg-zinc-200/70 dark:bg-[#171b24] border border-zinc-200/90 dark:border-white/[0.08] shrink-0"
+              >
+                <button
+                  type="button"
+                  data-testid="sidebar-orientation-portrait"
+                  aria-label="Portrait orientation"
+                  aria-pressed={!isSquarePage && detectedSize.orientation === 'portrait'}
+                  disabled={isPdfLockedPage || isSquarePage}
+                  onClick={() => handleSetOrientation('portrait')}
+                  title="Portrait"
+                  className={`p-1.5 rounded-lg transition-colors disabled:opacity-35 ${
+                    !isSquarePage && detectedSize.orientation === 'portrait'
+                      ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  <svg viewBox="0 0 14 14" className="w-3.5 h-3.5" aria-hidden="true">
+                    <rect x="3.25" y="1.5" width="7.5" height="11" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.35" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-testid="sidebar-orientation-landscape"
+                  aria-label="Landscape orientation"
+                  aria-pressed={!isSquarePage && detectedSize.orientation === 'landscape'}
+                  disabled={isPdfLockedPage || isSquarePage}
+                  onClick={() => handleSetOrientation('landscape')}
+                  title="Landscape"
+                  className={`p-1.5 rounded-lg transition-colors disabled:opacity-35 ${
+                    !isSquarePage && detectedSize.orientation === 'landscape'
+                      ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                  }`}
+                >
+                  <svg viewBox="0 0 14 14" className="w-3.5 h-3.5" aria-hidden="true">
+                    <rect x="1.5" y="3.25" width="11" height="7.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.35" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            {isPdfLockedPage && (
+              <p className="text-[10px] text-zinc-400 dark:text-zinc-500 leading-tight">
+                PDF page size matches the source document.
+              </p>
+            )}
           </div>
         )}
       </div>

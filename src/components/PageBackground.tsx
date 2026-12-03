@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { NotePage } from '../types/notebook';
 import { getPagePalette } from '../utils/pageColor';
+import { getCornellLayout } from '../utils/pageSizes';
 import { renderPdfPageToCanvas } from '../utils/pdfService';
 
 export { getPagePalette };
@@ -101,54 +102,73 @@ export const PageBackground: React.FC<PageBackgroundProps> = React.memo(
               <rect x={0} y={0} width={page.width} height={page.height} fill={`url(#${patternId})`} />
             )}
 
-            {page.template === 'cornell' && (
-              <>
-                {Array.from({ length: Math.floor((page.height - 260) / 30) }, (_, i) => {
-                  const y = 138 + i * 30;
-                  return (
-                    <line
-                      key={i}
-                      x1={210}
-                      y1={y}
-                      x2={page.width}
-                      y2={y}
-                      stroke={palette.line}
-                      strokeWidth={0.9}
-                    />
-                  );
-                })}
-                <line x1={0} y1={108} x2={page.width} y2={108} stroke={palette.margin} strokeWidth={1.4} />
-                <line x1={210} y1={108} x2={210} y2={page.height - 150} stroke={palette.margin} strokeWidth={1.4} />
-                <line
-                  x1={0}
-                  y1={page.height - 150}
-                  x2={page.width}
-                  y2={page.height - 150}
-                  stroke={palette.margin}
-                  strokeWidth={1.4}
-                />
-                {!isThumbnail && (
+            {page.template === 'cornell' &&
+              (() => {
+                const { headerY, cueX, summaryY, lineStep } = getCornellLayout(page.width, page.height);
+                const lineCount = Math.max(0, Math.floor((summaryY - (headerY + lineStep)) / lineStep));
+                return (
                   <>
-                    <text x={24} y={132} fill={palette.text} fontSize={11} fontWeight={600} letterSpacing="0.06em">
-                      CUES & QUESTIONS
-                    </text>
-                    <text x={232} y={132} fill={palette.text} fontSize={11} fontWeight={600} letterSpacing="0.06em">
-                      NOTES
-                    </text>
-                    <text
-                      x={24}
-                      y={page.height - 126}
-                      fill={palette.text}
-                      fontSize={11}
-                      fontWeight={600}
-                      letterSpacing="0.06em"
-                    >
-                      SUMMARY
-                    </text>
+                    {Array.from({ length: lineCount }, (_, i) => {
+                      const y = headerY + lineStep + i * lineStep;
+                      return (
+                        <line
+                          key={i}
+                          x1={cueX}
+                          y1={y}
+                          x2={page.width}
+                          y2={y}
+                          stroke={palette.line}
+                          strokeWidth={0.9}
+                        />
+                      );
+                    })}
+                    <line x1={0} y1={headerY} x2={page.width} y2={headerY} stroke={palette.margin} strokeWidth={1.4} />
+                    <line x1={cueX} y1={headerY} x2={cueX} y2={summaryY} stroke={palette.margin} strokeWidth={1.4} />
+                    <line
+                      x1={0}
+                      y1={summaryY}
+                      x2={page.width}
+                      y2={summaryY}
+                      stroke={palette.margin}
+                      strokeWidth={1.4}
+                    />
+                    {!isThumbnail && (
+                      <>
+                        <text
+                          x={24}
+                          y={headerY + 24}
+                          fill={palette.text}
+                          fontSize={11}
+                          fontWeight={600}
+                          letterSpacing="0.06em"
+                        >
+                          CUES & QUESTIONS
+                        </text>
+                        <text
+                          x={cueX + 22}
+                          y={headerY + 24}
+                          fill={palette.text}
+                          fontSize={11}
+                          fontWeight={600}
+                          letterSpacing="0.06em"
+                        >
+                          NOTES
+                        </text>
+                        <text
+                          x={24}
+                          y={summaryY + 24}
+                          fill={palette.text}
+                          fontSize={11}
+                          fontWeight={600}
+                          letterSpacing="0.06em"
+                        >
+                          SUMMARY
+                        </text>
+                      </>
+                    )}
                   </>
-                )}
-              </>
-            )}
+                );
+              })()}
           </svg>
         )}
       </div>
