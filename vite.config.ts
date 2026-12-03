@@ -6,11 +6,14 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const isElectronBuild = process.env.BUILD_TARGET === 'electron';
+
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
+      !isElectronBuild &&
+        VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: {

@@ -72,7 +72,21 @@ A vector handwriting, stylus ink, and PDF annotation studio built for desktop gr
 | `npm run lint` | Runs TypeScript type-checking (`tsc --noEmit`) |
 | `npm run build` | Builds the production bundle into `dist/` |
 | `npm run preview` | Previews the production build locally |
-| `npm run clean` | Removes `dist/` |
+| `npm run electron:dist:win` | Builds `release/Vellum-Note-Setup.exe` (Windows x64 installer) |
+| `npm run clean` | Removes `dist/` and `release/` |
+
+---
+
+## Building a Windows `.exe` Installer (GitHub Actions)
+
+This repository includes an Electron desktop wrapper (`electron/`) and an automated GitHub Actions workflow (`.github/workflows/build-windows-exe.yml`) that builds **`Vellum-Note-Setup.exe`** on Microsoft's Windows runners:
+
+1. Push the project to your GitHub repository (`main` or `master` branch).
+2. Open your repository on GitHub and click the **Actions** tab.
+3. Click the latest **Build Windows Installer (.exe)** run (or click **Run workflow** to trigger it manually).
+4. Scroll down to **Artifacts** and download **Vellum-Note-Windows-Installer** to get `Vellum-Note-Setup.exe`.
+
+> **Note:** When running the `.exe` on another Windows PC for the first time, Windows SmartScreen may show *"Windows protected your PC"* because the installer is unsigned—click **More info** → **Run anyway** to install.
 
 ---
 
@@ -83,6 +97,7 @@ A vector handwriting, stylus ink, and PDF annotation studio built for desktop gr
 | `P` / `B` / `H` | Switch to **Fountain Pen**, **Ballpoint Pen**, or **Highlighter** |
 | `E` / `L` / `V` | Switch to **Eraser**, **Lasso Select**, or **Pan & Select** |
 | `F` | Toggle **Fullscreen Focus** mode |
+| `?` | Open / close **Keyboard & Tablet Shortcuts** window |
 | `Ctrl + Z` / `Ctrl + Y` | **Undo** / **Redo** |
 | `Ctrl + C` / `Ctrl + V` | **Copy** / **Paste** text boxes or images at cursor |
 | `Right-Click` (on page) | Open canvas context menu (Paste, Add Text Box, Insert Image/PDF, Page actions) |
@@ -97,16 +112,19 @@ A vector handwriting, stylus ink, and PDF annotation studio built for desktop gr
 ## Project Structure
 
 ```text
-├── public/                 # Static PWA icons and favicon
+├── .github/workflows/      # GitHub Actions workflow to build Vellum-Note-Setup.exe
+├── electron/               # Electron main process, asset resolver, and build runner
+├── public/                 # Static PWA & desktop icons
 ├── src/
-│   ├── components/         # UI toolbar, page canvas, sidebar, context menu, library drawer, PWA controls
+│   ├── components/         # UI toolbar, shortcuts modal, page canvas, sidebar, context menu, drawer
 │   ├── engine/             # Vector ink smoothing, pressure curves, shape snapping, hit-testing
 │   ├── hooks/              # PWA install hook
 │   ├── types/              # TypeScript interfaces for notebooks, pages, strokes, images, and text
-│   ├── utils/              # IndexedDB storage, PDF import/export, page color contrast helpers
+│   ├── utils/              # IndexedDB storage, PDF import/export, page color contrast, shortcuts
 │   ├── App.tsx             # Main studio workspace and state management
 │   ├── index.css           # Tailwind CSS entry & styling
 │   └── main.tsx            # React entry point
+├── electron-builder.yml    # Windows NSIS installer configuration
 ├── index.html
 ├── package.json
 └── vite.config.ts          # Vite & PWA manifest/service-worker configuration
