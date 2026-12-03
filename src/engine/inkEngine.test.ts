@@ -7,6 +7,7 @@ import {
   isImageInLasso,
   isStrokeInLasso,
   recognizeShape,
+  resamplePoints,
   strokePointsToSvgPath,
   strokeToSvgPath,
   transformStroke,
@@ -248,4 +249,51 @@ test('0.6mm fine nib produces crisp, finely bounded vector outline', () => {
   }
   // Fine 0.6mm stroke vertical thickness should remain tight (< 10px)
   assert.ok(maxY - minY < 10);
+});
+
+test('fast sparse handwriting loops preserve curve height and avoid centripetal overshoots', () => {
+  // Simulates a fast cursive "e" loop sampled at coarse intervals (14-22px apart)
+  const fastLoop: StrokePoint[] = [
+    { x: 100, y: 120, pressure: 0.5, t: 0 },
+    { x: 118, y: 112, pressure: 0.55, t: 4 },
+    { x: 124, y: 96, pressure: 0.6, t: 8 },
+    { x: 108, y: 88, pressure: 0.55, t: 12 },
+    { x: 96, y: 104, pressure: 0.6, t: 16 },
+    { x: 104, y: 124, pressure: 0.6, t: 20 },
+    { x: 126, y: 122, pressure: 0.5, t: 24 },
+  ];
+
+  const resampled = resamplePoints(fastLoop, 2.6, 0.44, true);
+  assert.ok(resampled.length > 20);
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  for (const pt of resampled) {
+    assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y));
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+  }
+
+  // Loop height (originally 36px from y=88 to y=124) must not collapse inward or overshoot wildly
+  const height = maxY - minY;
+  assert.ok(height >= 33 && height <= 42, `expected preserved loop height ~36px, got ${height}`);
+  assert.ok(minX >= 90 && maxX <= 132, `unexpected horizontal overshoot: [${minX}, ${maxX}]`);
+
+  // Short->long->short uneven chord spacing should stay strictly finite and bounded
+  const uneven = makeStroke([
+    { x: 50, y: 50, pressure: 0.5, t: 0 },
+    { x: 52, y: 51, pressure: 0.55, t: 4 },
+    { x: 90, y: 95, pressure: 0.7, t: 10 },
+    { x: 93, y: 96, pressure: 0.6, t: 14 },
+  ]);
+  const outline = generateStrokeOutline(uneven);
+  assert.ok(outline.length > 16);
+  for (const pt of outline) {
+    assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y));
+    assert.ok(pt.x >= 40 && pt.x <= 105 && pt.y >= 40 && pt.y <= 108);
+  }
 });

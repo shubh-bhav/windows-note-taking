@@ -121,6 +121,9 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const cursorIndicatorRef = useRef<HTMLDivElement | null>(null);
 
     const isDrawingRef = useRef(false);
+    const activePointerIdRef = useRef<number | null>(null);
+    const lastRecordedTimeRef = useRef<number>(0);
+    const lastPenActivityTimeRef = useRef<number>(0);
     const tempEraserRef = useRef(false);
     const activePointsRef = useRef<StrokePoint[]>([]);
     const lassoPointsRef = useRef<Vec2[]>([]);
@@ -130,6 +133,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const eraseBatchStartedRef = useRef(false);
     const rafIdRef = useRef<number | null>(null);
     const surfaceRectRef = useRef<DOMRect | null>(null);
+    const processRawPointerEventRef = useRef<(ev: PointerEvent) => void>(() => {});
 
     const [snapToast, setSnapToast] = useState<string | null>(null);
     const [isDragOver, setIsDragOver] = useState(false);
@@ -318,9 +322,9 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       [shapeSnapEnabled, flushLiveRender]
     );
 
-    const computePointPressure = (ev: PointerEvent, prev?: StrokePoint, pt?: Vec2): number => {
+    const computePointPressure = useCallback((ev: PointerEvent, prev?: StrokePoint, pt?: Vec2): number => {
       if (ev.pointerType === 'pen') {
-        // Guard against initial zero-pressure contact frames on some tablet drivers
+        // Guard against initial or raw-update zero-pressure contact frames on some tablet drivers
         const rawP = ev.pressure > 0.02 ? ev.pressure : prev?.pressure ?? 0.45;
         return clamp(rawP, 0.06, 1);
       }
@@ -332,9 +336,140 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         return clamp(0.78 - speed * 0.14, 0.28, 0.82);
       }
       return 0.58;
-    };
+    }, []);
+
+    const recordMoveSamples = useCallback(
+      (events: PointerEvent[], fallbackEvent?: PointerEvent) => {
+        if (!isDrawingRef.current) return;
+        const effectiveTool = tempEraserRef.current ? 'eraser' : activeTool;
+
+        if (effectiveTool === 'eraser') {
+          let processed = false;
+          for (const ev of events) {
+            if (ev.timeStamp < lastRecordedTimeRef.current) continue;
+            lastRecordedTimeRef.current = ev.timeStamp;
+            const p = getPageCoords(ev.clientX, ev.clientY);
+            onEraseAt(page.id, p.x, p.y, !eraseBatchStartedRef.current);
+            eraseBatchStartedRef.current = true;
+            processed = true;
+          }
+          if (processed) return;
+          return;
+        }
+
+        if (effectiveTool === 'lasso') {
+          let added = false;
+          for (const ev of events) {
+            if (ev.timeStamp < lastRecordedTimeRef.current) continue;
+            const p = getPageCoords(ev.clientX, ev.clientY);
+            const last = lassoPointsRef.current[lassoPointsRef.current.length - 1];
+            if (ev.timeStamp === lastRecordedTimeRef.current && last && dist(last, p) < 0.25) {
+              continue;
+            }
+            lastRecordedTimeRef.current = ev.timeStamp;
+            if (!last || dist(last, p) >= clamp(2.0 / zoom, 0.8, 3.0)) {
+              lassoPointsRef.current.push(p);
+              added = true;
+            }
+          }
+          if (added) scheduleLiveRender();
+          return;
+        }
+
+        if (snappedShapeRef.current) {
+          const refEv = fallbackEvent ?? events[events.length - 1];
+          if (refEv && snappedShapeRef.current.shapeType === 'line') {
+            const pt = getPageCoords(refEv.clientX, refEv.clientY);
+            const start = snappedShapeRef.current.points[0];
+            snappedShapeRef.current = {
+              shapeType: 'line',
+              points: [start, { x: pt.x, y: pt.y, pressure: start.pressure, t: refEv.timeStamp }],
+            };
+            scheduleLiveRender();
+          }
+          return;
+        }
+
+        const minStep = clamp(0.65 / zoom, 0.25, 1.0);
+        let addedInk = false;
+
+        for (const ev of events) {
+          if (ev.timeStamp < lastRecordedTimeRef.current) continue;
+          const p = getPageCoords(ev.clientX, ev.clientY);
+          const prev = activePointsRef.current[activePointsRef.current.length - 1];
+
+          if (ev.timeStamp === lastRecordedTimeRef.current && prev && dist(prev, p) < 0.15) {
+            continue;
+          }
+          lastRecordedTimeRef.current = ev.timeStamp;
+
+          if (!prev || dist(prev, p) >= minStep) {
+            const pressure = computePointPressure(ev, prev, p);
+            activePointsRef.current.push({ x: p.x, y: p.y, pressure, t: ev.timeStamp });
+            addedInk = true;
+          }
+
+          if (shapeSnapEnabled && (!snapAnchorRef.current || dist(snapAnchorRef.current, p) > 6)) {
+            snapAnchorRef.current = p;
+            scheduleShapeSnap(effectiveTool as PenToolKind);
+          }
+        }
+
+        if (addedInk) {
+          scheduleLiveRender();
+        }
+      },
+      [
+        activeTool,
+        computePointPressure,
+        getPageCoords,
+        onEraseAt,
+        page.id,
+        scheduleLiveRender,
+        scheduleShapeSnap,
+        shapeSnapEnabled,
+        zoom,
+      ]
+    );
+
+    useEffect(() => {
+      processRawPointerEventRef.current = (ev: PointerEvent) => {
+        if (!isDrawingRef.current || activePointerIdRef.current !== ev.pointerId) return;
+        if (ev.pointerType === 'pen') {
+          lastPenActivityTimeRef.current = performance.now();
+        }
+        recordMoveSamples([ev], ev);
+      };
+    }, [recordMoveSamples]);
+
+    // Capture raw tablet/digitizer samples before frame coalescing when Chromium supports pointerrawupdate
+    useEffect(() => {
+      const el = surfaceRef.current;
+      if (!el) return;
+      const onRawUpdate = (ev: Event) => {
+        processRawPointerEventRef.current(ev as PointerEvent);
+      };
+      el.addEventListener('pointerrawupdate', onRawUpdate, { passive: true });
+      return () => {
+        el.removeEventListener('pointerrawupdate', onRawUpdate);
+      };
+    }, []);
 
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      // Palm rejection: ignore accidental touch events right after active stylus usage
+      if (e.pointerType === 'touch' && performance.now() - lastPenActivityTimeRef.current < 650) {
+        return;
+      }
+
+      // Do not let secondary touches/clicks interrupt an active stylus/mouse stroke
+      if (isDrawingRef.current && activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+        return;
+      }
+
+      if (e.pointerType === 'pen') {
+        lastPenActivityTimeRef.current = performance.now();
+      }
+
       onActivatePage(page.id);
       if (selectedTextId) onSelectText(null);
       if (editingTextId) onStopEditText();
@@ -345,7 +480,11 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (e.button !== 0 && !isBarrelButton) return;
 
       e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if synthetic pointer
+      }
       surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
 
       const pt = getPageCoords(e.clientX, e.clientY);
@@ -360,6 +499,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       const effectiveTool = useEraser ? 'eraser' : activeTool;
 
       isDrawingRef.current = true;
+      activePointerIdRef.current = e.pointerId;
+      lastRecordedTimeRef.current = e.timeStamp;
       snappedShapeRef.current = null;
       clearLiveLayers();
       setSnapToast(null);
@@ -386,7 +527,14 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     };
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === 'pen') {
+        lastPenActivityTimeRef.current = performance.now();
+      }
+
       if (!isDrawingRef.current) {
+        if (e.pointerType === 'touch' && performance.now() - lastPenActivityTimeRef.current < 650) {
+          return;
+        }
         surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
         const hoverPt = getPageCoords(e.clientX, e.clientY);
         updateCursorOverlay(hoverPt, false);
@@ -394,64 +542,23 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         return;
       }
 
+      if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+        return;
+      }
+
       const pt = getPageCoords(e.clientX, e.clientY);
       updateCursorOverlay(pt, true);
 
-      const effectiveTool = tempEraserRef.current ? 'eraser' : activeTool;
       const coalesced = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
       const events = coalesced.length > 0 ? coalesced : [e.nativeEvent];
-
-      if (effectiveTool === 'eraser') {
-        for (const ev of events) {
-          const p = getPageCoords(ev.clientX, ev.clientY);
-          onEraseAt(page.id, p.x, p.y, !eraseBatchStartedRef.current);
-          eraseBatchStartedRef.current = true;
-        }
-        return;
-      }
-
-      if (effectiveTool === 'lasso') {
-        for (const ev of events) {
-          const p = getPageCoords(ev.clientX, ev.clientY);
-          const last = lassoPointsRef.current[lassoPointsRef.current.length - 1];
-          if (!last || dist(last, p) >= clamp(2.5 / zoom, 1.0, 3.5)) {
-            lassoPointsRef.current.push(p);
-          }
-        }
-        scheduleLiveRender();
-        return;
-      }
-
-      if (snappedShapeRef.current) {
-        if (snappedShapeRef.current.shapeType === 'line') {
-          const start = snappedShapeRef.current.points[0];
-          snappedShapeRef.current = {
-            shapeType: 'line',
-            points: [start, { x: pt.x, y: pt.y, pressure: start.pressure, t: e.timeStamp }],
-          };
-          scheduleLiveRender();
-        }
-        return;
-      }
-
-      const minStep = clamp(1.0 / zoom, 0.35, 1.4);
-      for (const ev of events) {
-        const p = getPageCoords(ev.clientX, ev.clientY);
-        const prev = activePointsRef.current[activePointsRef.current.length - 1];
-        if (!prev || dist(prev, p) >= minStep) {
-          const pressure = computePointPressure(ev, prev, p);
-          activePointsRef.current.push({ x: p.x, y: p.y, pressure, t: ev.timeStamp });
-        }
-        if (!snapAnchorRef.current || dist(snapAnchorRef.current, p) > 6) {
-          snapAnchorRef.current = p;
-          scheduleShapeSnap(effectiveTool as PenToolKind);
-        }
-      }
-
-      scheduleLiveRender();
+      recordMoveSamples(events, e.nativeEvent);
     };
 
     const finishPointerGesture = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (isDrawingRef.current && activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+        return;
+      }
+
       clearSnapTimer();
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
@@ -461,6 +568,10 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (!isDrawingRef.current) {
         surfaceRectRef.current = null;
         return;
+      }
+
+      if (e.pointerType === 'pen') {
+        lastPenActivityTimeRef.current = performance.now();
       }
 
       const endPt = getPageCoords(e.clientX, e.clientY);
@@ -476,6 +587,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
 
       const effectiveTool = tempEraserRef.current ? 'eraser' : activeTool;
       isDrawingRef.current = false;
+      activePointerIdRef.current = null;
       tempEraserRef.current = false;
       updateCursorOverlay(endPt, false);
 
@@ -501,7 +613,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       // Append final lift coordinate if it extends beyond last move sample
       if (!snappedShapeRef.current && activePointsRef.current.length > 0) {
         const last = activePointsRef.current[activePointsRef.current.length - 1];
-        if (dist(last, endPt) >= 0.4) {
+        if (dist(last, endPt) >= 0.35) {
           const endPressure =
             e.nativeEvent.pointerType === 'pen'
               ? clamp(e.nativeEvent.pressure > 0 ? e.nativeEvent.pressure : last.pressure * 0.6, 0.06, 1)
@@ -515,11 +627,14 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         }
       }
 
+      const hadSnappedShape = Boolean(snappedShapeRef.current);
       const pts = snappedShapeRef.current ? snappedShapeRef.current.points : activePointsRef.current;
       const shapeType = snappedShapeRef.current?.shapeType;
       activePointsRef.current = [];
       snappedShapeRef.current = null;
-      window.setTimeout(() => setSnapToast(null), 900);
+      if (hadSnappedShape) {
+        window.setTimeout(() => setSnapToast(null), 900);
+      }
 
       if (pts.length >= 1) {
         const stroke: Stroke = {
@@ -686,7 +801,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
             />
           </div>
 
-          {/* 3. Vector Highlighter SVG Layer (renders BEHIND ink strokes, includes live chisel vector SVG) */}
+          {/* 3. Vector Highlighter SVG Layers (committed strokes isolated from live stroke for zero re-rasterization) */}
           <svg
             viewBox={`0 0 ${page.width} ${page.height}`}
             width={scaledW}
@@ -708,6 +823,18 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
                 />
               );
             })}
+          </svg>
+          <svg
+            viewBox={`0 0 ${page.width} ${page.height}`}
+            width={scaledW}
+            height={scaledH}
+            data-layer="live-highlighter"
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              mixBlendMode: isDarkPaper ? undefined : 'multiply',
+              willChange: 'contents',
+            }}
+          >
             <path
               ref={liveHighlighterPathRef}
               d=""
@@ -716,7 +843,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
             />
           </svg>
 
-          {/* 4. Vector Ink SVG Layer (committed + live vector strokes, infinite sharpness at 25%-400% zoom) */}
+          {/* 4. Vector Ink SVG Layers (committed strokes isolated from live stroke & lasso overlay) */}
           <svg
             viewBox={`0 0 ${page.width} ${page.height}`}
             width={scaledW}
@@ -737,6 +864,15 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
                 />
               );
             })}
+          </svg>
+          <svg
+            viewBox={`0 0 ${page.width} ${page.height}`}
+            width={scaledW}
+            height={scaledH}
+            data-layer="live-ink"
+            className="absolute inset-0 pointer-events-none"
+            style={{ willChange: 'contents' }}
+          >
             <path ref={liveInkPathRef} d="" fill={penColor} fillOpacity={penOpacity} />
             <path
               ref={liveLassoPathRef}

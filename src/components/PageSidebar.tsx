@@ -134,7 +134,160 @@ const SizeAspectGlyph: React.FC<{ ratio: number }> = ({ ratio }) => {
   );
 };
 
-export const PageSidebar: React.FC<PageSidebarProps> = ({
+interface PageThumbnailCardProps {
+  page: NotePage;
+  index: number;
+  totalPages: number;
+  isActive: boolean;
+  onSelectPage: (pageId: string) => void;
+  onMovePage: (pageId: string, dir: 'up' | 'down') => void;
+  onDuplicatePage: (pageId: string) => void;
+  onDeletePage: (pageId: string) => void;
+}
+
+const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
+  ({
+    page,
+    index,
+    totalPages,
+    isActive,
+    onSelectPage,
+    onMovePage,
+    onDuplicatePage,
+    onDeletePage,
+  }) => {
+    const thumbW = 148;
+    const thumbH = Math.round((page.height / page.width) * thumbW);
+
+    return (
+      <div
+        data-testid={`thumbnail-page-${index + 1}`}
+        className={`group rounded-xl p-2 transition-colors border ${
+          isActive
+            ? 'bg-sky-500/10 border-sky-500/60'
+            : 'bg-white/70 dark:bg-white/[0.02] border-zinc-200/80 dark:border-white/[0.06] hover:border-zinc-300 dark:hover:border-white/[0.14]'
+        }`}
+      >
+        <button
+          type="button"
+          aria-label={`Go to page ${index + 1}`}
+          onClick={() => onSelectPage(page.id)}
+          className="w-full flex flex-col items-center focus:outline-none"
+        >
+          <div
+            className="relative rounded-md overflow-hidden shadow-sm border border-zinc-300/60 dark:border-white/[0.1]"
+            style={{ width: `${thumbW}px`, height: `${thumbH}px` }}
+          >
+            <PageBackground page={page} zoom={0.2} isThumbnail />
+            {/* Mini Images */}
+            {page.images.map((img) => (
+              <img
+                key={img.id}
+                src={img.dataUrl}
+                alt=""
+                className="absolute pointer-events-none object-cover"
+                style={{
+                  left: `${(img.x / page.width) * 100}%`,
+                  top: `${(img.y / page.height) * 100}%`,
+                  width: `${(img.width / page.width) * 100}%`,
+                  height: `${(img.height / page.height) * 100}%`,
+                  transform: `rotate(${img.rotation}deg)`,
+                }}
+              />
+            ))}
+            {/* Mini Pasted Texts */}
+            {(page.texts ?? []).map((txt) => (
+              <div
+                key={txt.id}
+                className="absolute pointer-events-none overflow-hidden whitespace-pre-wrap leading-tight"
+                style={{
+                  left: `${(txt.x / page.width) * 100}%`,
+                  top: `${(txt.y / page.height) * 100}%`,
+                  width: `${(txt.width / page.width) * 100}%`,
+                  color: txt.color,
+                  fontSize: `${Math.max(3, txt.fontSize * 0.18)}px`,
+                }}
+              >
+                {txt.content}
+              </div>
+            ))}
+            {/* Mini Vector SVG */}
+            <svg
+              viewBox={`0 0 ${page.width} ${page.height}`}
+              className="absolute inset-0 w-full h-full pointer-events-none"
+            >
+              {page.strokes.map((s) => {
+                const d = strokeToSvgPath(s);
+                if (!d) return null;
+                return (
+                  <path
+                    key={s.id}
+                    d={d}
+                    fill={s.color}
+                    fillOpacity={s.tool === 'highlighter' ? 0.35 : s.opacity}
+                  />
+                );
+              })}
+            </svg>
+          </div>
+        </button>
+
+        <div className="mt-2 flex items-center justify-between px-1">
+          <div className="flex items-center gap-1.5 min-w-0 text-xs font-medium text-zinc-600 dark:text-zinc-300 tabular-nums">
+            <span>{String(index + 1).padStart(2, '0')}</span>
+            {page.pdfRef && (
+              <>
+                <span aria-hidden="true" className="text-zinc-400 dark:text-zinc-600">·</span>
+                <span className="text-[11px] font-medium text-sky-600 dark:text-sky-400">
+                  PDF
+                </span>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              aria-label={`Move page ${index + 1} up`}
+              disabled={index === 0}
+              onClick={() => onMovePage(page.id, 'up')}
+              className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500 disabled:opacity-25"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Move page ${index + 1} down`}
+              disabled={index === totalPages - 1}
+              onClick={() => onMovePage(page.id, 'down')}
+              className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500 disabled:opacity-25"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Duplicate page ${index + 1}`}
+              onClick={() => onDuplicatePage(page.id)}
+              className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Delete page ${index + 1}`}
+              disabled={totalPages <= 1}
+              onClick={() => onDeletePage(page.id)}
+              className="p-1 rounded hover:bg-rose-500/20 text-zinc-500 hover:text-rose-500 disabled:opacity-25"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+);
+
+export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   isOpen,
   pages,
   activePageId,
@@ -514,139 +667,20 @@ export const PageSidebar: React.FC<PageSidebarProps> = ({
 
       {/* Scrollable Thumbnail List */}
       <div className="flex-1 overflow-y-auto vellum-scroll p-3 space-y-2.5">
-        {pages.map((page, index) => {
-          const isActive = page.id === activePageId;
-          const thumbW = 148;
-          const thumbH = Math.round((page.height / page.width) * thumbW);
-
-          return (
-            <div
-              key={page.id}
-              data-testid={`thumbnail-page-${index + 1}`}
-              className={`group rounded-xl p-2 transition-colors border ${
-                isActive
-                  ? 'bg-sky-500/10 border-sky-500/60'
-                  : 'bg-white/70 dark:bg-white/[0.02] border-zinc-200/80 dark:border-white/[0.06] hover:border-zinc-300 dark:hover:border-white/[0.14]'
-              }`}
-            >
-              <button
-                type="button"
-                aria-label={`Go to page ${index + 1}`}
-                onClick={() => onSelectPage(page.id)}
-                className="w-full flex flex-col items-center focus:outline-none"
-              >
-                <div
-                  className="relative rounded-md overflow-hidden shadow-sm border border-zinc-300/60 dark:border-white/[0.1]"
-                  style={{ width: `${thumbW}px`, height: `${thumbH}px` }}
-                >
-                  <PageBackground page={page} zoom={0.2} isThumbnail />
-                  {/* Mini Images */}
-                  {page.images.map((img) => (
-                    <img
-                      key={img.id}
-                      src={img.dataUrl}
-                      alt=""
-                      className="absolute pointer-events-none object-cover"
-                      style={{
-                        left: `${(img.x / page.width) * 100}%`,
-                        top: `${(img.y / page.height) * 100}%`,
-                        width: `${(img.width / page.width) * 100}%`,
-                        height: `${(img.height / page.height) * 100}%`,
-                        transform: `rotate(${img.rotation}deg)`,
-                      }}
-                    />
-                  ))}
-                  {/* Mini Pasted Texts */}
-                  {(page.texts ?? []).map((txt) => (
-                    <div
-                      key={txt.id}
-                      className="absolute pointer-events-none overflow-hidden whitespace-pre-wrap leading-tight"
-                      style={{
-                        left: `${(txt.x / page.width) * 100}%`,
-                        top: `${(txt.y / page.height) * 100}%`,
-                        width: `${(txt.width / page.width) * 100}%`,
-                        color: txt.color,
-                        fontSize: `${Math.max(3, txt.fontSize * 0.18)}px`,
-                      }}
-                    >
-                      {txt.content}
-                    </div>
-                  ))}
-                  {/* Mini Vector SVG */}
-                  <svg
-                    viewBox={`0 0 ${page.width} ${page.height}`}
-                    className="absolute inset-0 w-full h-full pointer-events-none"
-                  >
-                    {page.strokes.map((s) => {
-                      const d = strokeToSvgPath(s);
-                      if (!d) return null;
-                      return (
-                        <path
-                          key={s.id}
-                          d={d}
-                          fill={s.color}
-                          fillOpacity={s.tool === 'highlighter' ? 0.35 : s.opacity}
-                        />
-                      );
-                    })}
-                  </svg>
-                </div>
-              </button>
-
-              <div className="mt-2 flex items-center justify-between px-1">
-                <div className="flex items-center gap-1.5 min-w-0 text-xs font-medium text-zinc-600 dark:text-zinc-300 tabular-nums">
-                  <span>{String(index + 1).padStart(2, '0')}</span>
-                  {page.pdfRef && (
-                    <>
-                      <span aria-hidden="true" className="text-zinc-400 dark:text-zinc-600">·</span>
-                      <span className="text-[11px] font-medium text-sky-600 dark:text-sky-400">
-                        PDF
-                      </span>
-                    </>
-                  )}
-                </div>
-                <div className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    aria-label={`Move page ${index + 1} up`}
-                    disabled={index === 0}
-                    onClick={() => onMovePage(page.id, 'up')}
-                    className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500 disabled:opacity-25"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Move page ${index + 1} down`}
-                    disabled={index === pages.length - 1}
-                    onClick={() => onMovePage(page.id, 'down')}
-                    className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500 disabled:opacity-25"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Duplicate page ${index + 1}`}
-                    onClick={() => onDuplicatePage(page.id)}
-                    className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Delete page ${index + 1}`}
-                    disabled={pages.length <= 1}
-                    onClick={() => onDeletePage(page.id)}
-                    className="p-1 rounded hover:bg-rose-500/20 text-zinc-500 hover:text-rose-500 disabled:opacity-25"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })}
+        {pages.map((page, index) => (
+          <PageThumbnailCard
+            key={page.id}
+            page={page}
+            index={index}
+            totalPages={pages.length}
+            isActive={page.id === activePageId}
+            onSelectPage={onSelectPage}
+            onMovePage={onMovePage}
+            onDuplicatePage={onDuplicatePage}
+            onDeletePage={onDeletePage}
+          />
+        ))}
       </div>
     </aside>
   );
-};
+});

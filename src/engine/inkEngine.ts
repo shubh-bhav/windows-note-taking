@@ -46,38 +46,73 @@ interface ProcessedPoint extends StrokePoint {
 }
 
 /**
- * Evaluates a centripetal/uniform Catmull-Rom spline segment between p1 and p2
- * using p0 and p3 as neighbor control points.
+ * Evaluates a centripetal Catmull-Rom spline (alpha = 0.5) using Barry-Goldman
+ * parameterization so uneven chord lengths from fast handwriting never form cusps or overshoots.
  */
-function evalCatmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return (
-    0.5 *
-    (2 * p1 +
-      (-p0 + p2) * t +
-      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
-      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
-  );
+function evalCentripetalCatmullRom2D(
+  p0: Vec2,
+  p1: Vec2,
+  p2: Vec2,
+  p3: Vec2,
+  u: number
+): Vec2 {
+  const dt01 = Math.sqrt(Math.max(1e-4, Math.hypot(p1.x - p0.x, p1.y - p0.y)));
+  const dt12 = Math.sqrt(Math.max(1e-4, Math.hypot(p2.x - p1.x, p2.y - p1.y)));
+  const dt23 = Math.sqrt(Math.max(1e-4, Math.hypot(p3.x - p2.x, p3.y - p2.y)));
+
+  const t0 = 0;
+  const t1 = t0 + dt01;
+  const t2 = t1 + dt12;
+  const t3 = t2 + dt23;
+  const t = t1 + u * dt12;
+
+  const w01 = (t1 - t) / dt01;
+  const w10 = (t - t0) / dt01;
+  const a1x = w01 * p0.x + w10 * p1.x;
+  const a1y = w01 * p0.y + w10 * p1.y;
+
+  const w12 = (t2 - t) / dt12;
+  const w21 = (t - t1) / dt12;
+  const a2x = w12 * p1.x + w21 * p2.x;
+  const a2y = w12 * p1.y + w21 * p2.y;
+
+  const w23 = (t3 - t) / dt23;
+  const w32 = (t - t2) / dt23;
+  const a3x = w23 * p2.x + w32 * p3.x;
+  const a3y = w23 * p2.y + w32 * p3.y;
+
+  const dt02 = t2 - t0;
+  const b1x = ((t2 - t) / dt02) * a1x + ((t - t0) / dt02) * a2x;
+  const b1y = ((t2 - t) / dt02) * a1y + ((t - t0) / dt02) * a2y;
+
+  const dt13 = t3 - t1;
+  const b2x = ((t3 - t) / dt13) * a2x + ((t - t1) / dt13) * a3x;
+  const b2y = ((t3 - t) / dt13) * a2y + ((t - t1) / dt13) * a3y;
+
+  return {
+    x: w12 * b1x + w21 * b2x,
+    y: w12 * b1y + w21 * b2y,
+  };
 }
 
 /**
- * True Catmull-Rom spline resampling + progressive streamlining for fluid vector ink curves.
+ * Centripetal Catmull-Rom spline resampling + speed/distance-adaptive streamlining.
+ * Slow micro-jitter is gently smoothed while fast, widely spaced letter curves track the pen faithfully.
  */
 export function resamplePoints(
   points: StrokePoint[],
-  step = 3.2,
+  step = 2.6,
   streamline = 0,
   isComplete = true
 ): StrokePoint[] {
   if (points.length <= 2) return points;
 
-  // 1. Progressive streamline + pressure EMA smoothing
+  // 1. Distance-adaptive streamline + pressure EMA smoothing
   const streamlined: StrokePoint[] = [];
   const firstP = clamp(points[0].pressure ?? 0.55, 0.05, 1);
   streamlined.push({ ...points[0], pressure: firstP });
 
-  const baseAlpha = clamp(1 - streamline * 0.82, 0.28, 1);
+  const slowAlpha = clamp(1 - streamline * 0.68, 0.42, 1);
   let sx = points[0].x;
   let sy = points[0].y;
   let sp = firstP;
@@ -85,15 +120,20 @@ export function resamplePoints(
   for (let i = 1; i < points.length; i++) {
     const raw = points[i];
     const isLast = i === points.length - 1;
-    // Let the active tip pull closer to the physical pointer so there is zero rubber-band lag
-    const alpha = isLast ? (isComplete ? 1 : Math.max(baseAlpha, 0.86)) : baseAlpha;
+    const rawStepDist = dist(points[i - 1], raw);
+    const lagDist = Math.hypot(raw.x - sx, raw.y - sy);
+    // When writing fast (larger step gaps), stay tightly anchored to raw pen coordinates so loops & curves never shrink
+    const speedBlend = clamp((Math.max(rawStepDist, lagDist) - 2.0) / 9.0, 0, 1);
+    const adaptiveAlpha = lerp(slowAlpha, 0.94, speedBlend);
+    const alpha = isLast ? (isComplete ? 0.98 : Math.max(adaptiveAlpha, 0.9)) : adaptiveAlpha;
+
     sx = lerp(sx, raw.x, alpha);
     sy = lerp(sy, raw.y, alpha);
     const rp = clamp(raw.pressure ?? 0.55, 0.05, 1);
-    sp = lerp(sp, rp, isLast ? 0.5 : 0.36);
+    sp = lerp(sp, rp, isLast ? 0.55 : 0.4);
 
     const prev = streamlined[streamlined.length - 1];
-    if (dist(prev, { x: sx, y: sy }) >= 0.35 || isLast) {
+    if (dist(prev, { x: sx, y: sy }) >= 0.25 || isLast) {
       streamlined.push({
         x: sx,
         y: sy,
@@ -105,30 +145,38 @@ export function resamplePoints(
 
   if (streamlined.length <= 2) return streamlined;
 
-  // 2. Catmull-Rom cubic spline subdivision across fast chords
-  const maxSubdivStep = streamlined.length > 450 ? Math.max(step * 2, 7) : step;
+  // 2. Centripetal Catmull-Rom cubic spline subdivision across fast chords
+  const maxSubdivStep = streamlined.length > 500 ? Math.max(step * 2.2, 6) : step;
   const result: StrokePoint[] = [streamlined[0]];
 
   for (let i = 0; i < streamlined.length - 1; i++) {
-    const p0 = streamlined[Math.max(0, i - 1)];
     const p1 = streamlined[i];
     const p2 = streamlined[i + 1];
-    const p3 = streamlined[Math.min(streamlined.length - 1, i + 2)];
+    const p0 =
+      i > 0
+        ? streamlined[i - 1]
+        : { ...p1, x: 2 * p1.x - p2.x, y: 2 * p1.y - p2.y };
+    const p3 =
+      i + 2 < streamlined.length
+        ? streamlined[i + 2]
+        : { ...p2, x: 2 * p2.x - p1.x, y: 2 * p2.y - p1.y };
 
     const segDist = dist(p1, p2);
     if (segDist < 0.05) continue;
 
-    const subdivs = segDist > maxSubdivStep ? Math.min(10, Math.ceil(segDist / maxSubdivStep)) : 1;
+    const subdivs =
+      segDist > maxSubdivStep ? Math.min(24, Math.ceil(segDist / maxSubdivStep)) : 1;
     for (let s = 1; s <= subdivs; s++) {
-      const t = s / subdivs;
       if (subdivs === 1) {
         result.push(p2);
       } else {
+        const u = s / subdivs;
+        const pos = evalCentripetalCatmullRom2D(p0, p1, p2, p3, u);
         result.push({
-          x: evalCatmullRom(p0.x, p1.x, p2.x, p3.x, t),
-          y: evalCatmullRom(p0.y, p1.y, p2.y, p3.y, t),
-          pressure: lerp(p1.pressure, p2.pressure, t),
-          t: p1.t !== undefined && p2.t !== undefined ? lerp(p1.t, p2.t, t) : p2.t,
+          x: pos.x,
+          y: pos.y,
+          pressure: lerp(p1.pressure, p2.pressure, u),
+          t: p1.t !== undefined && p2.t !== undefined ? lerp(p1.t, p2.t, u) : p2.t,
         });
       }
     }
@@ -138,7 +186,7 @@ export function resamplePoints(
 }
 
 /**
- * Enriches smoothed curve points with cumulative arc length, EMA velocity, and clean tangents.
+ * Enriches smoothed curve points with cumulative arc length, EMA velocity, and bisector tangents.
  */
 function computeCurveMetrics(pts: StrokePoint[]): ProcessedPoint[] {
   const n = pts.length;
@@ -160,14 +208,42 @@ function computeCurveMetrics(pts: StrokePoint[]): ProcessedPoint[] {
       emaSpeed = lerp(emaSpeed, instSpeed, 0.28);
     }
 
-    const prevT = pts[Math.max(0, i - 1)];
-    const nextT = pts[Math.min(n - 1, i + 1)];
-    let dx = nextT.x - prevT.x;
-    let dy = nextT.y - prevT.y;
+    const prevT = i > 0 ? pts[i - 1] : null;
+    const nextT = i + 1 < n ? pts[i + 1] : null;
+    let dx = 0;
+    let dy = 0;
+
+    if (prevT) {
+      const inDx = curr.x - prevT.x;
+      const inDy = curr.y - prevT.y;
+      const inLen = Math.hypot(inDx, inDy);
+      if (inLen > 1e-4) {
+        dx += inDx / inLen;
+        dy += inDy / inLen;
+      }
+    }
+    if (nextT) {
+      const outDx = nextT.x - curr.x;
+      const outDy = nextT.y - curr.y;
+      const outLen = Math.hypot(outDx, outDy);
+      if (outLen > 1e-4) {
+        dx += outDx / outLen;
+        dy += outDy / outLen;
+      }
+    }
+
     const len = Math.hypot(dx, dy);
     if (len < 1e-4) {
-      dx = i > 0 ? out[i - 1].tx : 1;
-      dy = i > 0 ? out[i - 1].ty : 0;
+      if (nextT) {
+        const outDx = nextT.x - curr.x;
+        const outDy = nextT.y - curr.y;
+        const outLen = Math.hypot(outDx, outDy);
+        dx = outLen > 1e-4 ? outDx / outLen : i > 0 ? out[i - 1].tx : 1;
+        dy = outLen > 1e-4 ? outDy / outLen : i > 0 ? out[i - 1].ty : 0;
+      } else {
+        dx = i > 0 ? out[i - 1].tx : 1;
+        dy = i > 0 ? out[i - 1].ty : 0;
+      }
     } else {
       dx /= len;
       dy /= len;
@@ -285,7 +361,7 @@ export function generateStrokeOutline(stroke: Stroke, isComplete = true): Vec2[]
 
   const streamlineFactor =
     stroke.tool === 'highlighter' ? 0.52 : stroke.tool === 'ballpoint' ? 0.34 : 0.44;
-  const smoothed = isShape ? raw : resamplePoints(raw, 3.0, streamlineFactor, isComplete);
+  const smoothed = isShape ? raw : resamplePoints(raw, 2.6, streamlineFactor, isComplete);
   if (smoothed.length < 2) return [];
 
   const pts = computeCurveMetrics(smoothed);

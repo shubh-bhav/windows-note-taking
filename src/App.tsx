@@ -1723,6 +1723,42 @@ export default function App() {
 
   const handleClearSelection = useCallback(() => setSelection(null), []);
 
+  const handleSelectImageFromCanvas = useCallback((id: string | null) => {
+    setSelectedImageId(id);
+    if (id) {
+      setSelectedTextId(null);
+      setEditingTextId(null);
+    }
+  }, []);
+
+  const handleSelectTextFromCanvas = useCallback((id: string | null) => {
+    setSelectedTextId(id);
+    if (id) setSelectedImageId(null);
+  }, []);
+
+  const handleStartEditTextFromCanvas = useCallback((id: string) => {
+    setSelectedTextId(id);
+    setEditingTextId(id);
+  }, []);
+
+  const handleStopEditTextFromCanvas = useCallback(() => setEditingTextId(null), []);
+
+  const handleOpenContextMenuFromCanvas = useCallback(
+    (menu: ContextMenuState) => setContextMenu(menu),
+    []
+  );
+
+  const handleHoverPagePointFromCanvas = useCallback((pid: string, pt: Vec2) => {
+    lastHoverPointRef.current = { pageId: pid, x: pt.x, y: pt.y };
+  }, []);
+
+  const handleAppendPdfFileFromSidebar = useCallback(
+    (file: File) => {
+      handleImportPdf(file, 'append');
+    },
+    [handleImportPdf]
+  );
+
   const handleDropImageFiles = useCallback(
     (pid: string, files: File[], x: number, y: number) => {
       files.forEach((f) => insertImageFileToPage(pid, f, x, y));
@@ -1848,7 +1884,7 @@ export default function App() {
           onToggleApplyGlobally={setApplyTemplateGlobally}
           onSelectPage={handleSelectPageFromSidebar}
           onAddBlankPage={handleAddBlankPage}
-          onAppendPdfFile={(file) => handleImportPdf(file, 'append')}
+          onAppendPdfFile={handleAppendPdfFileFromSidebar}
           onDuplicatePage={handleDuplicatePage}
           onDeletePage={handleDeletePage}
           onMovePage={handleMovePage}
@@ -1901,33 +1937,19 @@ export default function App() {
                 onEndEraseBatch={handleEndEraseBatch}
                 onCompleteLasso={handleCompleteLasso}
                 onClearSelection={handleClearSelection}
-                onSelectImage={(id) => {
-                  setSelectedImageId(id);
-                  if (id) {
-                    setSelectedTextId(null);
-                    setEditingTextId(null);
-                  }
-                }}
+                onSelectImage={handleSelectImageFromCanvas}
                 onUpdateImage={handleUpdateImage}
                 onDeleteImage={handleDeleteImage}
                 onDuplicateImage={handleDuplicateImage}
                 onReorderImage={handleReorderImage}
-                onSelectText={(id) => {
-                  setSelectedTextId(id);
-                  if (id) setSelectedImageId(null);
-                }}
-                onStartEditText={(id) => {
-                  setSelectedTextId(id);
-                  setEditingTextId(id);
-                }}
-                onStopEditText={() => setEditingTextId(null)}
-                onUpdateText={(pid, tid, patch, commit) => handleUpdateText(pid, tid, patch, commit)}
+                onSelectText={handleSelectTextFromCanvas}
+                onStartEditText={handleStartEditTextFromCanvas}
+                onStopEditText={handleStopEditTextFromCanvas}
+                onUpdateText={handleUpdateText}
                 onDeleteText={handleDeleteText}
                 onDuplicateText={handleDuplicateText}
-                onOpenContextMenu={(menu) => setContextMenu(menu)}
-                onHoverPagePoint={(pid, pt) => {
-                  lastHoverPointRef.current = { pageId: pid, x: pt.x, y: pt.y };
-                }}
+                onOpenContextMenu={handleOpenContextMenuFromCanvas}
+                onHoverPagePoint={handleHoverPagePointFromCanvas}
                 onDropImageFiles={handleDropImageFiles}
                 onDropPdfFiles={handleDropPdfFiles}
                 onMoveSelection={handleMoveSelection}
