@@ -4,11 +4,46 @@ import {
   PdfAssetRecord,
 } from '../types/notebook';
 
+export interface VellumDesktopBridge {
+  isDesktop: true;
+  getStorageInfo: () => Promise<{ mode: 'default' | 'folder'; folderPath: string | null }>;
+  chooseStorageFolder: () => Promise<{ canceled: boolean; folderPath: string | null }>;
+  resetStorageFolder: () => Promise<{ mode: 'default' | 'folder'; folderPath: string | null }>;
+  openStorageFolder: () => Promise<boolean>;
+  listNotebooks: () => Promise<Notebook[]>;
+  saveNotebook: (notebook: Notebook) => Promise<void>;
+  deleteNotebook: (id: string) => Promise<void>;
+  savePdfAsset: (asset: { id: string; name: string; data: Uint8Array }) => Promise<void>;
+  getPdfAsset: (id: string) => Promise<{ id: string; name: string; data: Uint8Array } | undefined>;
+  getMeta: <T = unknown>(key: string) => Promise<T | undefined>;
+  setMeta: <T = unknown>(key: string, value: T) => Promise<void>;
+}
+
+declare global {
+  interface Window {
+    vellumDesktop?: VellumDesktopBridge;
+    showDirectoryPicker?: (options?: {
+      id?: string;
+      mode?: 'read' | 'readwrite';
+    }) => Promise<FileSystemDirectoryHandle>;
+  }
+}
+
+export interface StorageLocationStatus {
+  backend: 'electron-folder' | 'electron-default' | 'browser-folder' | 'browser-default';
+  canPickFolder: boolean;
+  canOpenFolder: boolean;
+  folderLabel: string | null;
+  needsReconnect?: boolean;
+  previewNotice?: string;
+}
+
 const DB_NAME = 'vellum-note-db';
 const DB_VERSION = 1;
 const STORE_NOTEBOOKS = 'notebooks';
 const STORE_PDF_ASSETS = 'pdfAssets';
 const STORE_META = 'meta';
+const META_BROWSER_FOLDER_HANDLE = 'browserFolderHandle';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -37,47 +72,7 @@ function txPromise<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-export async function listNotebooks(): Promise<Notebook[]> {
-  const db = await openDatabase();
-  const tx = db.transaction(STORE_NOTEBOOKS, 'readonly');
-  const store = tx.objectStore(STORE_NOTEBOOKS);
-  const all = (await txPromise(store.getAll())) as Notebook[];
-  db.close();
-  return all.sort((a, b) => b.updatedAt - a.updatedAt);
-}
-
-export async function saveNotebook(notebook: Notebook): Promise<void> {
-  const db = await openDatabase();
-  const tx = db.transaction(STORE_NOTEBOOKS, 'readwrite');
-  await txPromise(tx.objectStore(STORE_NOTEBOOKS).put(notebook));
-  db.close();
-}
-
-export async function deleteNotebookById(id: string): Promise<void> {
-  const db = await openDatabase();
-  const tx = db.transaction(STORE_NOTEBOOKS, 'readwrite');
-  await txPromise(tx.objectStore(STORE_NOTEBOOKS).delete(id));
-  db.close();
-}
-
-export async function savePdfAsset(asset: PdfAssetRecord): Promise<void> {
-  const db = await openDatabase();
-  const tx = db.transaction(STORE_PDF_ASSETS, 'readwrite');
-  await txPromise(tx.objectStore(STORE_PDF_ASSETS).put(asset));
-  db.close();
-}
-
-export async function getPdfAsset(id: string): Promise<PdfAssetRecord | undefined> {
-  const db = await openDatabase();
-  const tx = db.transaction(STORE_PDF_ASSETS, 'readonly');
-  const res = (await txPromise(tx.objectStore(STORE_PDF_ASSETS).get(id))) as
-    | PdfAssetRecord
-    | undefined;
-  db.close();
-  return res;
-}
-
-export async function getMeta<T>(key: string): Promise<T | undefined> {
+async function idbGetMeta<T>(key: string): Promise<T | undefined> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_META, 'readonly');
   const res = (await txPromise(tx.objectStore(STORE_META).get(key))) as
@@ -87,11 +82,498 @@ export async function getMeta<T>(key: string): Promise<T | undefined> {
   return res?.value;
 }
 
-export async function setMeta<T>(key: string, value: T): Promise<void> {
+async function idbSetMeta<T>(key: string, value: T): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_META, 'readwrite');
   await txPromise(tx.objectStore(STORE_META).put({ key, value }));
   db.close();
+}
+
+async function idbDeleteMeta(key: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_META, 'readwrite');
+  await txPromise(tx.objectStore(STORE_META).delete(key));
+  db.close();
+}
+
+async function idbListNotebooks(): Promise<Notebook[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_NOTEBOOKS, 'readonly');
+  const all = (await txPromise(tx.objectStore(STORE_NOTEBOOKS).getAll())) as Notebook[];
+  db.close();
+  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+async function idbSaveNotebook(notebook: Notebook): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_NOTEBOOKS, 'readwrite');
+  await txPromise(tx.objectStore(STORE_NOTEBOOKS).put(notebook));
+  db.close();
+}
+
+async function idbDeleteNotebookById(id: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_NOTEBOOKS, 'readwrite');
+  await txPromise(tx.objectStore(STORE_NOTEBOOKS).delete(id));
+  db.close();
+}
+
+async function idbSavePdfAsset(asset: PdfAssetRecord): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_PDF_ASSETS, 'readwrite');
+  await txPromise(tx.objectStore(STORE_PDF_ASSETS).put(asset));
+  db.close();
+}
+
+async function idbGetPdfAsset(id: string): Promise<PdfAssetRecord | undefined> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_PDF_ASSETS, 'readonly');
+  const res = (await txPromise(tx.objectStore(STORE_PDF_ASSETS).get(id))) as
+    | PdfAssetRecord
+    | undefined;
+  db.close();
+  return res;
+}
+
+// Browser File System Access API helpers
+function sanitizeHandleId(id: string): string {
+  if (!id || !/^[a-zA-Z0-9._-]{1,120}$/.test(id) || id.includes('..')) {
+    throw new Error('Invalid storage identifier');
+  }
+  return id;
+}
+
+type PermissionCapableHandle = FileSystemDirectoryHandle & {
+  queryPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+};
+
+let activeBrowserFolderHandle: PermissionCapableHandle | null = null;
+
+async function resolveGrantedBrowserFolder(): Promise<PermissionCapableHandle | null> {
+  if (typeof window === 'undefined' || window.vellumDesktop) return null;
+  try {
+    const handle =
+      activeBrowserFolderHandle ??
+      (await idbGetMeta<PermissionCapableHandle>(META_BROWSER_FOLDER_HANDLE));
+    if (!handle) return null;
+    const perm = (await handle.queryPermission?.({ mode: 'readwrite' })) ?? 'granted';
+    if (perm === 'granted') {
+      activeBrowserFolderHandle = handle;
+      return handle;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fsReadJsonFile<T>(dir: FileSystemDirectoryHandle, filename: string): Promise<T | undefined> {
+  try {
+    const fileHandle = await dir.getFileHandle(filename);
+    const file = await fileHandle.getFile();
+    return JSON.parse(await file.text()) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+async function fsWriteJsonFile(dir: FileSystemDirectoryHandle, filename: string, data: unknown): Promise<void> {
+  const fileHandle = await dir.getFileHandle(filename, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(JSON.stringify(data, null, 2));
+  await writable.close();
+}
+
+async function fsListNotebooks(root: FileSystemDirectoryHandle): Promise<Notebook[]> {
+  const nbDir = await root.getDirectoryHandle('notebooks', { create: true });
+  const notebooks: Notebook[] = [];
+  const entries = (nbDir as unknown as { values: () => AsyncIterable<FileSystemHandle> }).values();
+  for await (const entry of entries) {
+    if (entry.kind === 'file' && entry.name.endsWith('.json')) {
+      try {
+        const file = await (entry as FileSystemFileHandle).getFile();
+        const parsed = JSON.parse(await file.text()) as Notebook;
+        if (parsed && typeof parsed.id === 'string' && Array.isArray(parsed.pages)) {
+          notebooks.push(parsed);
+        }
+      } catch {
+        // Ignore invalid files
+      }
+    }
+  }
+  return notebooks.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+async function isElectronFolderActive(): Promise<boolean> {
+  if (typeof window === 'undefined' || !window.vellumDesktop) return false;
+  try {
+    const info = await window.vellumDesktop.getStorageInfo();
+    return info.mode === 'folder' && Boolean(info.folderPath);
+  } catch {
+    return false;
+  }
+}
+
+export async function getStorageLocationStatus(): Promise<StorageLocationStatus> {
+  if (typeof window !== 'undefined' && window.vellumDesktop) {
+    const info = await window.vellumDesktop.getStorageInfo();
+    if (info.mode === 'folder' && info.folderPath) {
+      return {
+        backend: 'electron-folder',
+        canPickFolder: true,
+        canOpenFolder: true,
+        folderLabel: info.folderPath,
+      };
+    }
+    return {
+      backend: 'electron-default',
+      canPickFolder: true,
+      canOpenFolder: true,
+      folderLabel: null,
+    };
+  }
+
+  const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const hasPicker =
+    typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+
+  if (hasPicker && !inIframe) {
+    try {
+      const handle =
+        activeBrowserFolderHandle ??
+        (await idbGetMeta<PermissionCapableHandle>(META_BROWSER_FOLDER_HANDLE));
+      if (handle) {
+        const perm = (await handle.queryPermission?.({ mode: 'readwrite' })) ?? 'granted';
+        if (perm === 'granted') {
+          activeBrowserFolderHandle = handle;
+          return {
+            backend: 'browser-folder',
+            canPickFolder: true,
+            canOpenFolder: false,
+            folderLabel: handle.name,
+          };
+        }
+        return {
+          backend: 'browser-default',
+          canPickFolder: true,
+          canOpenFolder: false,
+          folderLabel: handle.name,
+          needsReconnect: perm === 'prompt',
+        };
+      }
+    } catch {
+      // Ignore handle read errors
+    }
+  }
+
+  return {
+    backend: 'browser-default',
+    canPickFolder: Boolean(hasPicker && !inIframe),
+    canOpenFolder: false,
+    folderLabel: null,
+    previewNotice: inIframe
+      ? 'Folder auto-save works directly in the Windows desktop app (.exe) or in a standalone Chrome/Edge window.'
+      : !hasPicker
+        ? 'Your browser does not support folder access. Use the Windows desktop app (.exe) or Chrome/Edge.'
+        : undefined,
+  };
+}
+
+export async function listNotebooks(): Promise<Notebook[]> {
+  if (await isElectronFolderActive()) {
+    return window.vellumDesktop!.listNotebooks();
+  }
+  const browserFolder = await resolveGrantedBrowserFolder();
+  if (browserFolder) {
+    return fsListNotebooks(browserFolder);
+  }
+  return idbListNotebooks();
+}
+
+export async function saveNotebook(notebook: Notebook): Promise<void> {
+  if (await isElectronFolderActive()) {
+    await window.vellumDesktop!.saveNotebook(notebook);
+    return;
+  }
+  const browserFolder = await resolveGrantedBrowserFolder();
+  if (browserFolder) {
+    const safeId = sanitizeHandleId(notebook.id);
+    const nbDir = await browserFolder.getDirectoryHandle('notebooks', { create: true });
+    await fsWriteJsonFile(nbDir, `${safeId}.json`, notebook);
+    return;
+  }
+  await idbSaveNotebook(notebook);
+}
+
+export async function deleteNotebookById(id: string): Promise<void> {
+  if (await isElectronFolderActive()) {
+    await window.vellumDesktop!.deleteNotebook(id);
+    return;
+  }
+  const browserFolder = await resolveGrantedBrowserFolder();
+  if (browserFolder) {
+    const safeId = sanitizeHandleId(id);
+    const nbDir = await browserFolder.getDirectoryHandle('notebooks', { create: true });
+    try {
+      await nbDir.removeEntry(`${safeId}.json`);
+    } catch {
+      // Ignore missing file
+    }
+    return;
+  }
+  await idbDeleteNotebookById(id);
+}
+
+export async function savePdfAsset(asset: PdfAssetRecord): Promise<void> {
+  if (await isElectronFolderActive()) {
+    await window.vellumDesktop!.savePdfAsset({
+      id: asset.id,
+      name: asset.name,
+      data: new Uint8Array(asset.data),
+    });
+    return;
+  }
+  const browserFolder = await resolveGrantedBrowserFolder();
+  if (browserFolder) {
+    const safeId = sanitizeHandleId(asset.id);
+    const assetsDir = await browserFolder.getDirectoryHandle('pdf-assets', { create: true });
+    await fsWriteJsonFile(assetsDir, `${safeId}.json`, {
+      id: safeId,
+      name: asset.name,
+      base64: arrayBufferToBase64(asset.data),
+    });
+    return;
+  }
+  await idbSavePdfAsset(asset);
+}
+
+export async function getPdfAsset(id: string): Promise<PdfAssetRecord | undefined> {
+  if (await isElectronFolderActive()) {
+    const res = await window.vellumDesktop!.getPdfAsset(id);
+    if (!res) return undefined;
+    return {
+      id: res.id,
+      name: res.name,
+      data: res.data.slice().buffer,
+    };
+  }
+  const browserFolder = await resolveGrantedBrowserFolder();
+  if (browserFolder) {
+    const safeId = sanitizeHandleId(id);
+    const assetsDir = await browserFolder.getDirectoryHandle('pdf-assets', { create: true });
+    const parsed = await fsReadJsonFile<{ id: string; name: string; base64: string }>(
+      assetsDir,
+      `${safeId}.json`
+    );
+    if (parsed?.base64) {
+      return {
+        id: parsed.id,
+        name: parsed.name,
+        data: base64ToArrayBuffer(parsed.base64),
+      };
+    }
+    return undefined;
+  }
+  return idbGetPdfAsset(id);
+}
+
+export async function getMeta<T>(key: string): Promise<T | undefined> {
+  if (await isElectronFolderActive()) {
+    return window.vellumDesktop!.getMeta<T>(key);
+  }
+  const browserFolder = await resolveGrantedBrowserFolder();
+  if (browserFolder) {
+    const map = await fsReadJsonFile<Record<string, unknown>>(browserFolder, 'vellum-meta.json');
+    return map?.[key] as T | undefined;
+  }
+  return idbGetMeta<T>(key);
+}
+
+export async function setMeta<T>(key: string, value: T): Promise<void> {
+  if (await isElectronFolderActive()) {
+    await window.vellumDesktop!.setMeta(key, value);
+    return;
+  }
+  const browserFolder = await resolveGrantedBrowserFolder();
+  if (browserFolder) {
+    const map = (await fsReadJsonFile<Record<string, unknown>>(browserFolder, 'vellum-meta.json')) ?? {};
+    map[key] = value;
+    await fsWriteJsonFile(browserFolder, 'vellum-meta.json', map);
+    return;
+  }
+  await idbSetMeta(key, value);
+}
+
+async function collectReferencedPdfAssets(notebooks: Notebook[]): Promise<PdfAssetRecord[]> {
+  const ids = new Set<string>();
+  for (const nb of notebooks) {
+    for (const p of nb.pages) {
+      if (p.pdfRef?.pdfAssetId) ids.add(p.pdfRef.pdfAssetId);
+    }
+  }
+  const assets: PdfAssetRecord[] = [];
+  for (const id of ids) {
+    const asset = await getPdfAsset(id);
+    if (asset) assets.push(asset);
+  }
+  return assets;
+}
+
+function mergeNotebooks(existingInTarget: Notebook[], incoming: Notebook[]): Notebook[] {
+  const map = new Map<string, Notebook>();
+  for (const nb of existingInTarget) {
+    map.set(nb.id, nb);
+  }
+  for (const nb of incoming) {
+    const prev = map.get(nb.id);
+    if (!prev || nb.updatedAt >= prev.updatedAt) {
+      map.set(nb.id, nb);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function chooseStorageFolderAndSync(
+  currentNotebooks: Notebook[],
+  activeNotebookId: string
+): Promise<{
+  canceled: boolean;
+  status: StorageLocationStatus;
+  notebooks: Notebook[];
+}> {
+  const assetsToMigrate = await collectReferencedPdfAssets(currentNotebooks);
+
+  if (typeof window !== 'undefined' && window.vellumDesktop) {
+    const result = await window.vellumDesktop.chooseStorageFolder();
+    if (result.canceled) {
+      return {
+        canceled: true,
+        status: await getStorageLocationStatus(),
+        notebooks: currentNotebooks,
+      };
+    }
+    const existingTarget = await listNotebooks();
+    const merged = mergeNotebooks(existingTarget, currentNotebooks);
+    for (const asset of assetsToMigrate) {
+      await savePdfAsset(asset);
+    }
+    for (const nb of merged) {
+      await saveNotebook(nb);
+    }
+    await setMeta('welcomeSeeded', true);
+    if (activeNotebookId) await setMeta('activeNotebookId', activeNotebookId);
+
+    return {
+      canceled: false,
+      status: await getStorageLocationStatus(),
+      notebooks: merged,
+    };
+  }
+
+  if (typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function') {
+    const handle = (await window.showDirectoryPicker({
+      id: 'vellum-note-storage',
+      mode: 'readwrite',
+    })) as PermissionCapableHandle;
+    activeBrowserFolderHandle = handle;
+    await idbSetMeta(META_BROWSER_FOLDER_HANDLE, handle);
+
+    const existingTarget = await listNotebooks();
+    const merged = mergeNotebooks(existingTarget, currentNotebooks);
+    for (const asset of assetsToMigrate) {
+      await savePdfAsset(asset);
+    }
+    for (const nb of merged) {
+      await saveNotebook(nb);
+    }
+    await setMeta('welcomeSeeded', true);
+    if (activeNotebookId) await setMeta('activeNotebookId', activeNotebookId);
+
+    return {
+      canceled: false,
+      status: await getStorageLocationStatus(),
+      notebooks: merged,
+    };
+  }
+
+  throw new Error(
+    'Custom folder selection is available in the Windows desktop app (.exe) or standalone Chrome/Edge.'
+  );
+}
+
+export async function reconnectBrowserStorageFolder(
+  currentNotebooks: Notebook[],
+  activeNotebookId: string
+): Promise<{ status: StorageLocationStatus; notebooks: Notebook[] }> {
+  const handle = await idbGetMeta<PermissionCapableHandle>(META_BROWSER_FOLDER_HANDLE);
+  if (!handle) {
+    return {
+      status: await getStorageLocationStatus(),
+      notebooks: currentNotebooks,
+    };
+  }
+  const perm = await handle.requestPermission?.({ mode: 'readwrite' });
+  if (perm !== 'granted') {
+    return {
+      status: await getStorageLocationStatus(),
+      notebooks: currentNotebooks,
+    };
+  }
+  const assetsToMigrate = await collectReferencedPdfAssets(currentNotebooks);
+  activeBrowserFolderHandle = handle;
+
+  const existingTarget = await listNotebooks();
+  const merged = mergeNotebooks(existingTarget, currentNotebooks);
+  for (const asset of assetsToMigrate) {
+    await savePdfAsset(asset);
+  }
+  for (const nb of merged) {
+    await saveNotebook(nb);
+  }
+  await setMeta('welcomeSeeded', true);
+  if (activeNotebookId) await setMeta('activeNotebookId', activeNotebookId);
+
+  return {
+    status: await getStorageLocationStatus(),
+    notebooks: merged,
+  };
+}
+
+export async function resetStorageFolderAndSync(
+  currentNotebooks: Notebook[],
+  activeNotebookId: string
+): Promise<{ status: StorageLocationStatus; notebooks: Notebook[] }> {
+  const assetsToKeep = await collectReferencedPdfAssets(currentNotebooks);
+
+  if (typeof window !== 'undefined' && window.vellumDesktop) {
+    await window.vellumDesktop.resetStorageFolder();
+  } else {
+    activeBrowserFolderHandle = null;
+    await idbDeleteMeta(META_BROWSER_FOLDER_HANDLE);
+  }
+
+  const existingDefault = await idbListNotebooks();
+  const merged = mergeNotebooks(existingDefault, currentNotebooks);
+  for (const asset of assetsToKeep) {
+    await idbSavePdfAsset(asset);
+  }
+  for (const nb of merged) {
+    await idbSaveNotebook(nb);
+  }
+  await idbSetMeta('welcomeSeeded', true);
+  if (activeNotebookId) await idbSetMeta('activeNotebookId', activeNotebookId);
+
+  return {
+    status: await getStorageLocationStatus(),
+    notebooks: merged,
+  };
+}
+
+export async function openActiveStorageFolder(): Promise<void> {
+  if (typeof window !== 'undefined' && window.vellumDesktop) {
+    await window.vellumDesktop.openStorageFolder();
+  }
 }
 
 export function arrayBufferToBase64(buffer: ArrayBuffer): string {

@@ -38,6 +38,7 @@ export const LassoOverlay: React.FC<LassoOverlayProps> = ({
   const cy = bounds.y + bounds.height * 0.5;
 
   const beginDrag = (e: React.PointerEvent, mode: 'move' | 'scale' | 'rotate') => {
+    if (e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

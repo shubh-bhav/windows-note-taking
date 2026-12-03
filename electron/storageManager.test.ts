@@ -1,0 +1,101 @@
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const {
+  createFolderStorage,
+  readStorageConfig,
+  sanitizeStorageId,
+  writeStorageConfig,
+} = require('./storageManager.cjs');
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vellum-storage-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('Electron folder storage manager', () => {
+  it('saves, lists (sorted by updatedAt), and deletes notebooks inside the chosen folder', async () => {
+    const folder = makeTempDir();
+    const store = createFolderStorage(folder);
+
+    await store.saveNotebook({
+      id: 'nb-older',
+      title: 'Older Notes',
+      createdAt: 1000,
+      updatedAt: 1000,
+      defaultTemplate: 'dotted',
+      defaultTheme: 'pitch-black',
+      pages: [],
+    });
+    await store.saveNotebook({
+      id: 'nb-newer',
+      title: 'Physics D Drive',
+      createdAt: 2000,
+      updatedAt: 5000,
+      defaultTemplate: 'ruled',
+      defaultTheme: 'warm-paper',
+      pages: [{ id: 'p1', width: 816, height: 1056, template: 'ruled', theme: 'warm-paper', strokes: [], images: [] }],
+    });
+
+    const list = await store.listNotebooks();
+    assert.equal(list.length, 2);
+    assert.equal(list[0].id, 'nb-newer');
+    assert.equal(list[1].id, 'nb-older');
+    assert.ok(fs.existsSync(path.join(folder, 'notebooks', 'nb-newer.json')));
+
+    await store.deleteNotebook('nb-older');
+    const afterDelete = await store.listNotebooks();
+    assert.equal(afterDelete.length, 1);
+    assert.equal(afterDelete[0].id, 'nb-newer');
+  });
+
+  it('stores and retrieves binary PDF assets and metadata inside pdf-assets', async () => {
+    const folder = makeTempDir();
+    const store = createFolderStorage(folder);
+    const bytes = new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52]); // %PDF-1.4
+
+    await store.savePdfAsset({
+      id: 'pdf-asset-1',
+      name: 'Lecture04.pdf',
+      data: bytes,
+    });
+
+    const loaded = await store.getPdfAsset('pdf-asset-1');
+    assert.ok(loaded);
+    assert.equal(loaded.name, 'Lecture04.pdf');
+    assert.deepEqual(Array.from(loaded.data), Array.from(bytes));
+  });
+
+  it('persists and resets storage config cleanly and blocks unsafe traversal IDs', async () => {
+    const configDir = makeTempDir();
+    const dataFolder = makeTempDir();
+    const configFile = path.join(configDir, 'storage-config.json');
+
+    await writeStorageConfig(configFile, dataFolder);
+    assert.equal(readStorageConfig(configFile).customFolderPath, dataFolder);
+
+    await writeStorageConfig(configFile, null);
+    assert.equal(readStorageConfig(configFile).customFolderPath, null);
+
+    assert.throws(() => sanitizeStorageId('../evil'));
+    assert.throws(() => sanitizeStorageId('sub/dir'));
+    assert.throws(() => sanitizeStorageId('..\\win'));
+  });
+});

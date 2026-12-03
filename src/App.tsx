@@ -36,12 +36,23 @@ import {
 } from './types/notebook';
 import { exportNotebookToPdf } from './utils/pdfExport';
 import { isDarkPageTheme } from './utils/pageColor';
+import {
+  LassoClipboardPayload,
+  buildLassoClipboardPayload,
+  materializePastedLasso,
+} from './utils/lassoClipboard';
 import { importPdfFileToPages } from './utils/pdfService';
 import {
+  StorageLocationStatus,
+  chooseStorageFolderAndSync,
   createNotebookBackupPayload,
   deleteNotebookById,
   getMeta,
+  getStorageLocationStatus,
   listNotebooks,
+  openActiveStorageFolder,
+  reconnectBrowserStorageFolder,
+  resetStorageFolderAndSync,
   restoreNotebookBackupPayload,
   saveNotebook,
   setMeta,
@@ -106,6 +117,12 @@ export default function App() {
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
+  const [storageStatus, setStorageStatus] = useState<StorageLocationStatus>({
+    backend: 'browser-default',
+    canPickFolder: false,
+    canOpenFolder: false,
+    folderLabel: null,
+  });
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -115,10 +132,23 @@ export default function App() {
   const contextInsertPosRef = useRef<{ pageId: string; x: number; y: number } | null>(null);
   const lastHoverPointRef = useRef<{ pageId: string; x: number; y: number } | null>(null);
   const internalClipboardRef = useRef<
-    { type: 'text'; text: PageText } | { type: 'image'; image: PageImage } | null
+    | { type: 'text'; text: PageText }
+    | { type: 'image'; image: PageImage }
+    | { type: 'selection'; payload: LassoClipboardPayload; blurCountAtCopy: number }
+    | null
   >(null);
+  const [hasSelectionClipboard, setHasSelectionClipboard] = useState(false);
+  const blurCountRef = useRef(0);
   const contextImageInputRef = useRef<HTMLInputElement | null>(null);
   const contextPdfInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onBlur = () => {
+      blurCountRef.current += 1;
+    };
+    window.addEventListener('blur', onBlur);
+    return () => window.removeEventListener('blur', onBlur);
+  }, []);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -169,11 +199,13 @@ export default function App() {
 
         const lastActiveId = await getMeta<string>('activeNotebookId');
         const initialNb = all.find((n) => n.id === lastActiveId) ?? all[0];
+        const status = await getStorageLocationStatus();
 
         if (!mounted) return;
         setNotebooks(all);
         setActiveNotebookId(initialNb.id);
         setActivePageId(initialNb.pages[0]?.id ?? '');
+        setStorageStatus(status);
         setIsLoaded(true);
       } catch {
         const fallback = createWelcomeNotebook();
@@ -357,6 +389,11 @@ export default function App() {
       if (mod && e.key.toLowerCase() === 'c') {
         const domSel = window.getSelection()?.toString();
         if (!domSel && activeNotebook) {
+          if (selection) {
+            e.preventDefault();
+            copySelectionToClipboard();
+            return;
+          }
           if (selectedTextId) {
             const foundText = activeNotebook.pages
               .flatMap((p) => p.texts ?? [])
@@ -364,6 +401,7 @@ export default function App() {
             if (foundText) {
               e.preventDefault();
               internalClipboardRef.current = { type: 'text', text: { ...foundText } };
+              setHasSelectionClipboard(false);
               navigator.clipboard?.writeText(foundText.content).catch(() => {});
               return;
             }
@@ -374,6 +412,43 @@ export default function App() {
             if (foundImage) {
               e.preventDefault();
               internalClipboardRef.current = { type: 'image', image: { ...foundImage } };
+              setHasSelectionClipboard(false);
+              return;
+            }
+          }
+        }
+      }
+      if (mod && e.key.toLowerCase() === 'x') {
+        const domSel = window.getSelection()?.toString();
+        if (!domSel && activeNotebook) {
+          if (selection) {
+            e.preventDefault();
+            cutSelectionToClipboard();
+            return;
+          }
+          if (selectedTextId && !editingTextId) {
+            const pageWithText = activeNotebook.pages.find((p) =>
+              (p.texts ?? []).some((t) => t.id === selectedTextId)
+            );
+            const foundText = pageWithText?.texts?.find((t) => t.id === selectedTextId);
+            if (pageWithText && foundText) {
+              e.preventDefault();
+              internalClipboardRef.current = { type: 'text', text: { ...foundText } };
+              setHasSelectionClipboard(false);
+              navigator.clipboard?.writeText(foundText.content).catch(() => {});
+              handleDeleteText(pageWithText.id, foundText.id);
+              return;
+            }
+          } else if (selectedImageId) {
+            const pageWithImage = activeNotebook.pages.find((p) =>
+              p.images.some((im) => im.id === selectedImageId)
+            );
+            const foundImage = pageWithImage?.images.find((im) => im.id === selectedImageId);
+            if (pageWithImage && foundImage) {
+              e.preventDefault();
+              internalClipboardRef.current = { type: 'image', image: { ...foundImage } };
+              setHasSelectionClipboard(false);
+              handleDeleteImage(pageWithImage.id, foundImage.id);
               return;
             }
           }
@@ -1004,11 +1079,13 @@ export default function App() {
 
   const copyTextToClipboard = useCallback((txt: PageText) => {
     internalClipboardRef.current = { type: 'text', text: { ...txt } };
+    setHasSelectionClipboard(false);
     navigator.clipboard?.writeText(txt.content).catch(() => {});
   }, []);
 
   const copyImageToClipboard = useCallback((img: PageImage) => {
     internalClipboardRef.current = { type: 'image', image: { ...img } };
+    setHasSelectionClipboard(false);
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
       fetch(img.dataUrl)
         .then((r) => r.blob())
@@ -1023,9 +1100,95 @@ export default function App() {
     }
   }, []);
 
+  const copySelectionToClipboard = useCallback(() => {
+    if (!selection || !activeNotebook) return false;
+    const page = activeNotebook.pages.find((p) => p.id === selection.pageId);
+    if (!page) return false;
+    const payload = buildLassoClipboardPayload(page, selection);
+    if (!payload) return false;
+    internalClipboardRef.current = {
+      type: 'selection',
+      payload,
+      blurCountAtCopy: blurCountRef.current,
+    };
+    setHasSelectionClipboard(true);
+    return true;
+  }, [selection, activeNotebook]);
+
+  const cutSelectionToClipboard = useCallback(() => {
+    if (!copySelectionToClipboard() || !selection) return;
+    const sIds = new Set(selection.strokeIds);
+    const iIds = new Set(selection.imageIds);
+    mutateActiveNotebook((nb) => ({
+      ...nb,
+      pages: nb.pages.map((p) =>
+        p.id === selection.pageId
+          ? {
+              ...p,
+              strokes: p.strokes.filter((s) => !sIds.has(s.id)),
+              images: p.images.filter((i) => !iIds.has(i.id)),
+            }
+          : p
+      ),
+    }));
+    setSelection(null);
+  }, [copySelectionToClipboard, selection, mutateActiveNotebook]);
+
+  const pasteLassoPayloadToPage = useCallback(
+    (pageId: string, payload: LassoClipboardPayload, dropX?: number, dropY?: number) => {
+      if (!activeNotebook) return;
+      const targetPage = activeNotebook.pages.find((p) => p.id === pageId);
+      if (!targetPage) return;
+
+      const targetPoint =
+        dropX !== undefined && dropY !== undefined ? { x: dropX, y: dropY } : undefined;
+      const { strokes, images, nextSelection } = materializePastedLasso(
+        payload,
+        targetPage,
+        targetPoint
+      );
+
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) =>
+          p.id === pageId
+            ? {
+                ...p,
+                strokes: [...p.strokes, ...strokes],
+                images: [...p.images, ...images],
+              }
+            : p
+        ),
+      }));
+
+      setSelectedImageId(null);
+      setSelectedTextId(null);
+      setEditingTextId(null);
+      setActiveTool('lasso');
+      setSelection(nextSelection);
+    },
+    [activeNotebook, mutateActiveNotebook]
+  );
+
+  const handlePasteSelectionAtMenu = useCallback(
+    (menu: ContextMenuState) => {
+      const clip = internalClipboardRef.current;
+      if (clip?.type === 'selection') {
+        pasteLassoPayloadToPage(menu.pageId, clip.payload, menu.pageX, menu.pageY);
+      }
+    },
+    [pasteLassoPayloadToPage]
+  );
+
   const handlePasteFromContextMenu = useCallback(
     async (menu: ContextMenuState) => {
       const { pageId, pageX, pageY } = menu;
+      const clip = internalClipboardRef.current;
+      if (clip?.type === 'selection' && clip.blurCountAtCopy === blurCountRef.current) {
+        pasteLassoPayloadToPage(pageId, clip.payload, pageX, pageY);
+        return;
+      }
+
       let handled = false;
 
       try {
@@ -1068,16 +1231,18 @@ export default function App() {
       }
 
       if (!handled && internalClipboardRef.current) {
-        const clip = internalClipboardRef.current;
-        if (clip.type === 'text') {
-          insertTextToPage(pageId, clip.text.content, pageX, pageY, {
-            cardStyle: clip.text.cardStyle,
-            width: clip.text.width,
-            fontSize: clip.text.fontSize,
-            color: clip.text.color,
+        const fallbackClip = internalClipboardRef.current;
+        if (fallbackClip.type === 'text') {
+          insertTextToPage(pageId, fallbackClip.text.content, pageX, pageY, {
+            cardStyle: fallbackClip.text.cardStyle,
+            width: fallbackClip.text.width,
+            fontSize: fallbackClip.text.fontSize,
+            color: fallbackClip.text.color,
           });
-        } else {
-          pasteClonedImageToPage(pageId, clip.image, pageX, pageY);
+        } else if (fallbackClip.type === 'image') {
+          pasteClonedImageToPage(pageId, fallbackClip.image, pageX, pageY);
+        } else if (fallbackClip.type === 'selection') {
+          pasteLassoPayloadToPage(pageId, fallbackClip.payload, pageX, pageY);
         }
         handled = true;
       }
@@ -1086,7 +1251,7 @@ export default function App() {
         setQuickPasteTarget({ pageId, x: pageX, y: pageY });
       }
     },
-    [insertImageFileToPage, insertTextToPage, pasteClonedImageToPage]
+    [insertImageFileToPage, insertTextToPage, pasteClonedImageToPage, pasteLassoPayloadToPage]
   );
 
   // Global Ctrl+V / Cmd+V paste for both images and copied PDF/web text into active page
@@ -1101,6 +1266,13 @@ export default function App() {
       if (!targetPageId) return;
       const hoverPt =
         lastHoverPointRef.current?.pageId === targetPageId ? lastHoverPointRef.current : undefined;
+
+      const clip = internalClipboardRef.current;
+      if (clip?.type === 'selection' && clip.blurCountAtCopy === blurCountRef.current) {
+        e.preventDefault();
+        pasteLassoPayloadToPage(targetPageId, clip.payload, hoverPt?.x, hoverPt?.y);
+        return;
+      }
 
       const items = e.clipboardData?.items;
       if (items) {
@@ -1125,23 +1297,32 @@ export default function App() {
 
       if (internalClipboardRef.current) {
         e.preventDefault();
-        const clip = internalClipboardRef.current;
-        if (clip.type === 'text') {
-          insertTextToPage(targetPageId, clip.text.content, hoverPt?.x, hoverPt?.y, {
-            cardStyle: clip.text.cardStyle,
-            width: clip.text.width,
-            fontSize: clip.text.fontSize,
-            color: clip.text.color,
+        const fallbackClip = internalClipboardRef.current;
+        if (fallbackClip.type === 'text') {
+          insertTextToPage(targetPageId, fallbackClip.text.content, hoverPt?.x, hoverPt?.y, {
+            cardStyle: fallbackClip.text.cardStyle,
+            width: fallbackClip.text.width,
+            fontSize: fallbackClip.text.fontSize,
+            color: fallbackClip.text.color,
           });
-        } else {
-          pasteClonedImageToPage(targetPageId, clip.image, hoverPt?.x, hoverPt?.y);
+        } else if (fallbackClip.type === 'image') {
+          pasteClonedImageToPage(targetPageId, fallbackClip.image, hoverPt?.x, hoverPt?.y);
+        } else if (fallbackClip.type === 'selection') {
+          pasteLassoPayloadToPage(targetPageId, fallbackClip.payload, hoverPt?.x, hoverPt?.y);
         }
       }
     };
 
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [activeNotebook, activePageId, insertImageFileToPage, insertTextToPage, pasteClonedImageToPage]);
+  }, [
+    activeNotebook,
+    activePageId,
+    insertImageFileToPage,
+    insertTextToPage,
+    pasteClonedImageToPage,
+    pasteLassoPayloadToPage,
+  ]);
 
   const handleUpdateImage = useCallback(
     (pageId: string, imageId: string, patch: Partial<PageImage>, commit = false) => {
@@ -1445,6 +1626,39 @@ export default function App() {
       setImportNotice(err instanceof Error ? err.message : 'Unable to import PDF file.');
     } finally {
       setIsImportingPdf(false);
+    }
+  };
+
+  const handleChooseStorageFolder = async () => {
+    const res = await chooseStorageFolderAndSync(notebooks, activeNotebookId);
+    setStorageStatus(res.status);
+    if (!res.canceled && res.notebooks.length > 0) {
+      setNotebooks(res.notebooks);
+      const keep = res.notebooks.find((n) => n.id === activeNotebookId) ?? res.notebooks[0];
+      setActiveNotebookId(keep.id);
+      setActivePageId(keep.pages[0]?.id ?? '');
+    }
+  };
+
+  const handleReconnectStorageFolder = async () => {
+    const res = await reconnectBrowserStorageFolder(notebooks, activeNotebookId);
+    setStorageStatus(res.status);
+    if (res.notebooks.length > 0) {
+      setNotebooks(res.notebooks);
+      const keep = res.notebooks.find((n) => n.id === activeNotebookId) ?? res.notebooks[0];
+      setActiveNotebookId(keep.id);
+      setActivePageId(keep.pages[0]?.id ?? '');
+    }
+  };
+
+  const handleResetStorageFolder = async () => {
+    const res = await resetStorageFolderAndSync(notebooks, activeNotebookId);
+    setStorageStatus(res.status);
+    if (res.notebooks.length > 0) {
+      setNotebooks(res.notebooks);
+      const keep = res.notebooks.find((n) => n.id === activeNotebookId) ?? res.notebooks[0];
+      setActiveNotebookId(keep.id);
+      setActivePageId(keep.pages[0]?.id ?? '');
     }
   };
 
@@ -1836,6 +2050,11 @@ export default function App() {
         onExportNoteBackup={handleExportNoteBackup}
         onImportNoteBackup={handleImportNoteBackup}
         onExportSelectedPdf={handleExportPdf}
+        storageStatus={storageStatus}
+        onChooseStorageFolder={handleChooseStorageFolder}
+        onReconnectStorageFolder={handleReconnectStorageFolder}
+        onResetStorageFolder={handleResetStorageFolder}
+        onOpenStorageFolder={openActiveStorageFolder}
       />
 
       <input
@@ -1884,9 +2103,13 @@ export default function App() {
             : null
         }
         hasSelection={Boolean(selection)}
+        hasSelectionClipboard={hasSelectionClipboard}
         onClose={() => setContextMenu(null)}
         onPasteAtCursor={() => {
           if (contextMenu) void handlePasteFromContextMenu(contextMenu);
+        }}
+        onPasteSelectionAtCursor={() => {
+          if (contextMenu) handlePasteSelectionAtMenu(contextMenu);
         }}
         onOpenQuickPaste={() => {
           if (contextMenu) {
@@ -1937,6 +2160,10 @@ export default function App() {
         }}
         onDeleteImage={(imageId) => {
           if (contextMenu) handleDeleteImage(contextMenu.pageId, imageId);
+        }}
+        onCutSelection={cutSelectionToClipboard}
+        onCopySelection={() => {
+          copySelectionToClipboard();
         }}
         onDuplicateSelection={handleDuplicateSelection}
         onDeleteSelection={handleDeleteSelection}

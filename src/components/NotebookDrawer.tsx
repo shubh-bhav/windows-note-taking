@@ -2,10 +2,14 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   FileDown,
   FileUp,
+  FolderCheck,
+  FolderCog,
+  FolderOpen,
   FolderPlus,
   Grid3x3,
   LayoutTemplate,
   NotebookPen,
+  RotateCcw,
   Rows3,
   Square,
   Trash2,
@@ -13,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { Notebook, PageTemplate, PageTheme } from '../types/notebook';
+import { StorageLocationStatus } from '../utils/storage';
 import {
   PAGE_SIZE_PRESETS,
   PageOrientation,
@@ -42,6 +47,11 @@ interface NotebookDrawerProps {
   onImportNoteBackup: (file: File) => Promise<void>;
   onExportSelectedPdf: (pageIds?: string[]) => Promise<void>;
   activeNotebook: Notebook;
+  storageStatus: StorageLocationStatus;
+  onChooseStorageFolder: () => Promise<void>;
+  onReconnectStorageFolder: () => Promise<void>;
+  onResetStorageFolder: () => Promise<void>;
+  onOpenStorageFolder: () => Promise<void>;
 }
 
 const TEMPLATE_OPTIONS: Array<StudioSelectOption<PageTemplate>> = [
@@ -84,6 +94,11 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
   onImportNoteBackup,
   onExportSelectedPdf,
   activeNotebook,
+  storageStatus,
+  onChooseStorageFolder,
+  onReconnectStorageFolder,
+  onResetStorageFolder,
+  onOpenStorageFolder,
 }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newTemplate, setNewTemplate] = useState<PageTemplate>('dotted');
@@ -444,6 +459,145 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
                 className="hidden"
                 onChange={handleBackupChange}
               />
+            </div>
+          </section>
+
+          {/* Storage Location (Desktop & Folder Auto-Save) */}
+          <section
+            data-testid="storage-location-section"
+            className="space-y-3 pt-5 border-t border-zinc-200/80 dark:border-white/[0.08]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+                Storage Folder
+              </h3>
+              {(storageStatus.backend === 'electron-folder' ||
+                storageStatus.backend === 'browser-folder') && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  <FolderCheck className="w-3.5 h-3.5" />
+                  <span>Auto-Saving</span>
+                </span>
+              )}
+            </div>
+
+            <div className="p-3 rounded-xl bg-zinc-50 dark:bg-[#171b24] border border-zinc-200/90 dark:border-white/[0.08] space-y-2.5">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-xs font-medium text-zinc-800 dark:text-zinc-100">
+                  {storageStatus.backend === 'electron-folder' ||
+                  storageStatus.backend === 'browser-folder'
+                    ? 'Custom Auto-Save Folder'
+                    : storageStatus.backend === 'electron-default'
+                      ? 'App Default Storage'
+                      : 'Browser Local Storage'}
+                </div>
+                {storageStatus.folderLabel ? (
+                  <p
+                    data-testid="storage-folder-path"
+                    title={storageStatus.folderLabel}
+                    className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 break-all leading-snug"
+                  >
+                    {storageStatus.folderLabel}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                    {storageStatus.previewNotice ??
+                      'Choose any folder (such as on your D: drive) to auto-save your notebooks directly there.'}
+                  </p>
+                )}
+              </div>
+
+              {storageStatus.needsReconnect && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setErrorMessage(null);
+                    setBusyMessage('Reconnecting storage folder...');
+                    try {
+                      await onReconnectStorageFolder();
+                    } catch (err) {
+                      setErrorMessage(
+                        err instanceof Error ? err.message : 'Could not reconnect storage folder.'
+                      );
+                    } finally {
+                      setBusyMessage(null);
+                    }
+                  }}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs font-semibold text-amber-700 dark:text-amber-300 transition-colors"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>Reconnect Folder Permission</span>
+                </button>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="choose-storage-folder-btn"
+                  onClick={async () => {
+                    setErrorMessage(null);
+                    if (!storageStatus.canPickFolder) {
+                      setErrorMessage(
+                        storageStatus.previewNotice ??
+                          'Choose Storage Folder is ready in the Windows desktop app (.exe) or standalone Chrome/Edge.'
+                      );
+                      return;
+                    }
+                    setBusyMessage('Updating storage folder...');
+                    try {
+                      await onChooseStorageFolder();
+                    } catch (err) {
+                      setErrorMessage(
+                        err instanceof Error ? err.message : 'Failed to change storage folder.'
+                      );
+                    } finally {
+                      setBusyMessage(null);
+                    }
+                  }}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-white dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.1] hover:bg-zinc-100 dark:hover:bg-white/[0.12] text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors"
+                >
+                  <FolderCog className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <span>
+                    {storageStatus.folderLabel && !storageStatus.needsReconnect
+                      ? 'Change Folder'
+                      : 'Choose Storage Folder'}
+                  </span>
+                </button>
+
+                {storageStatus.canOpenFolder && (
+                  <button
+                    type="button"
+                    aria-label="Open storage folder in Explorer"
+                    title="Open folder in File Explorer"
+                    onClick={() => void onOpenStorageFolder()}
+                    className="p-2 rounded-lg bg-white dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.1] hover:bg-zinc-100 dark:hover:bg-white/[0.12] text-zinc-600 dark:text-zinc-300 transition-colors shrink-0"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {(storageStatus.backend === 'electron-folder' ||
+                  storageStatus.backend === 'browser-folder' ||
+                  storageStatus.needsReconnect) && (
+                  <button
+                    type="button"
+                    data-testid="reset-storage-folder-btn"
+                    aria-label="Reset to default app storage"
+                    title="Return to App Default Storage"
+                    onClick={async () => {
+                      setErrorMessage(null);
+                      setBusyMessage('Switching to default storage...');
+                      try {
+                        await onResetStorageFolder();
+                      } finally {
+                        setBusyMessage(null);
+                      }
+                    }}
+                    className="p-2 rounded-lg bg-white dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.1] hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 text-zinc-500 dark:text-zinc-400 transition-colors shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </section>
 

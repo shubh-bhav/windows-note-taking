@@ -41,8 +41,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ['Ctrl', 'Z'], label: 'Undo' },
       { keys: ['Ctrl', 'Y'], label: 'Redo', detail: 'or Ctrl+Shift+Z' },
-      { keys: ['Ctrl', 'C'], label: 'Copy selected text or image' },
-      { keys: ['Ctrl', 'V'], label: 'Paste text or image at cursor' },
+      { keys: ['Ctrl', 'X'], label: 'Cut lasso selection, text, or image' },
+      { keys: ['Ctrl', 'C'], label: 'Copy lasso selection, text, or image' },
+      { keys: ['Ctrl', 'V'], label: 'Paste selection, text, or image at cursor' },
       { keys: ['Del'], label: 'Delete selection', detail: 'or Backspace' },
       { keys: ['?'], label: 'Open / close Shortcuts' },
       { keys: ['Esc'], label: 'Close menu or exit edit mode' },

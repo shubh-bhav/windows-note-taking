@@ -9,6 +9,7 @@ import {
   ImagePlus,
   Maximize2,
   MousePointer,
+  Scissors,
   Trash2,
   Type,
   X,
@@ -30,8 +31,10 @@ interface CanvasContextMenuProps {
   hitText: PageText | null;
   hitImage: PageImage | null;
   hasSelection: boolean;
+  hasSelectionClipboard: boolean;
   onClose: () => void;
   onPasteAtCursor: () => void;
+  onPasteSelectionAtCursor: () => void;
   onOpenQuickPaste: () => void;
   onAddTextBox: () => void;
   onTriggerInsertImage: () => void;
@@ -44,6 +47,8 @@ interface CanvasContextMenuProps {
   onCopyImage: (img: PageImage) => void;
   onDuplicateImage: (imageId: string) => void;
   onDeleteImage: (imageId: string) => void;
+  onCutSelection: () => void;
+  onCopySelection: () => void;
   onDuplicateSelection: () => void;
   onDeleteSelection: () => void;
   onAddBlankPage: () => void;
@@ -55,8 +60,10 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   hitText,
   hitImage,
   hasSelection,
+  hasSelectionClipboard,
   onClose,
   onPasteAtCursor,
+  onPasteSelectionAtCursor,
   onOpenQuickPaste,
   onAddTextBox,
   onTriggerInsertImage,
@@ -69,6 +76,8 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onCopyImage,
   onDuplicateImage,
   onDeleteImage,
+  onCutSelection,
+  onCopySelection,
   onDuplicateSelection,
   onDeleteSelection,
   onAddBlankPage,
@@ -135,10 +144,28 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
       >
         <span className="flex items-center gap-2">
           <ClipboardPaste className="w-3.5 h-3.5 text-sky-500" />
-          <span>Paste</span>
+          <span>{hasSelectionClipboard ? 'Paste Selection' : 'Paste'}</span>
         </span>
         <span className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">Ctrl+V</span>
       </button>
+
+      {hasSelectionClipboard && (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="ctx-paste-lasso-explicit"
+          onClick={() => {
+            onPasteSelectionAtCursor();
+            onClose();
+          }}
+          className={itemClass}
+        >
+          <span className="flex items-center gap-2">
+            <ClipboardPaste className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
+            <span>Paste Copied Strokes</span>
+          </span>
+        </button>
+      )}
 
       <button
         type="button"
@@ -345,6 +372,39 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           <button
             type="button"
             role="menuitem"
+            data-testid="ctx-cut-selection"
+            onClick={() => {
+              onCutSelection();
+              onClose();
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <Scissors className="w-3.5 h-3.5 text-sky-500" />
+              <span>Cut Selection</span>
+            </span>
+            <span className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">Ctrl+X</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="ctx-copy-selection"
+            onClick={() => {
+              onCopySelection();
+              onClose();
+            }}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2">
+              <ClipboardCopy className="w-3.5 h-3.5 text-sky-500" />
+              <span>Copy Selection</span>
+            </span>
+            <span className="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">Ctrl+C</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="ctx-duplicate-selection"
             onClick={() => {
               onDuplicateSelection();
               onClose();
@@ -359,6 +419,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           <button
             type="button"
             role="menuitem"
+            data-testid="ctx-delete-selection"
             onClick={() => {
               onDeleteSelection();
               onClose();
@@ -369,6 +430,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete Selection</span>
             </span>
+            <span className="text-[11px] font-mono text-rose-400/80">Del</span>
           </button>
         </>
       )}
