@@ -13,12 +13,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install dependencies
         run: npm install
@@ -27,10 +27,12 @@ jobs:
         run: npm run lint
 
       - name: Build Windows .exe installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run electron:dist:win
 
       - name: Upload Vellum-Note-Setup.exe
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Vellum-Note-Windows-Installer
           path: release/Vellum-Note-Setup.exe
