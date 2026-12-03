@@ -17,6 +17,7 @@ import { NotebookDrawer } from './components/NotebookDrawer';
 import { PageCanvas } from './components/PageCanvas';
 import { PageSidebar } from './components/PageSidebar';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { TopToolbar } from './components/TopToolbar';
 import {
   EraserMode,
@@ -104,6 +105,7 @@ export default function App() {
   const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -395,6 +397,10 @@ export default function App() {
 
       if (!mod && !e.altKey) {
         if (e.key === 'Escape') {
+          if (showShortcuts) {
+            setShowShortcuts(false);
+            return;
+          }
           if (contextMenu) {
             setContextMenu(null);
             return;
@@ -407,6 +413,11 @@ export default function App() {
             setPendingPdfFile(null);
             return;
           }
+        }
+        if (e.key === '?') {
+          e.preventDefault();
+          setShowShortcuts((s) => !s);
+          return;
         }
         const k = e.key.toLowerCase();
         if (k === 'p') handleSelectTool('fountain');
@@ -440,6 +451,7 @@ export default function App() {
     handleToggleFullscreen,
     handleDeleteSelection,
     pendingPdfFile,
+    showShortcuts,
     contextMenu,
     quickPasteTarget,
     activeNotebook,
@@ -1543,6 +1555,8 @@ export default function App() {
         onToggleUiDark={() => setUiDark((d) => !d)}
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
+        showShortcuts={showShortcuts}
+        onToggleShortcuts={() => setShowShortcuts((s) => !s)}
         zoom={zoom}
         onZoomIn={() => setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.25, 4))}
         onZoomOut={() => setZoom((z) => clamp(Number((z - 0.15).toFixed(2)), 0.25, 4))}
@@ -1920,6 +1934,8 @@ export default function App() {
           insertImageFileToPage(quickPasteTarget.pageId, file, quickPasteTarget.x, quickPasteTarget.y);
         }}
       />
+
+      <ShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
 
       <OfflineIndicator />
     </div>

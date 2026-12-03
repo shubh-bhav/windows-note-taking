@@ -7,9 +7,9 @@ import {
   FileDown,
   FileUp,
   Hand,
-  HelpCircle,
   Highlighter,
   ImagePlus,
+  Keyboard,
   Lasso,
   Maximize2,
   Minimize2,
@@ -22,7 +22,6 @@ import {
   Sun,
   Trash2,
   Undo2,
-  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -40,6 +39,8 @@ interface TopToolbarProps {
   onToggleUiDark: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  showShortcuts: boolean;
+  onToggleShortcuts: () => void;
   zoom: number;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -101,6 +102,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleUiDark,
   isFullscreen,
   onToggleFullscreen,
+  showShortcuts,
+  onToggleShortcuts,
   zoom,
   onZoomIn,
   onZoomOut,
@@ -142,7 +145,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 }) => {
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
-  const [showShortcuts, setShowShortcuts] = useState(false);
 
   const isInkTool =
     activeTool === 'fountain' || activeTool === 'ballpoint' || activeTool === 'highlighter';
@@ -156,14 +158,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   return (
     <div className="shrink-0 z-30 flex flex-col items-center relative">
       {/* Top Studio Header Bar */}
-      <header className="w-full h-12 px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 border-b border-zinc-200/85 dark:border-white/[0.07] bg-white dark:bg-[#0e1117]">
+      <header className="w-full h-12 px-2 sm:px-4 flex items-center justify-between gap-1 sm:gap-4 border-b border-zinc-200/85 dark:border-white/[0.07] bg-white dark:bg-[#0e1117]">
         {/* Left Zone: Sidebar toggle, Library, Brand & Editable Document Title */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0 sm:shrink">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink-0 sm:shrink">
           <button
             type="button"
             aria-label={sidebarOpen ? 'Collapse page sidebar' : 'Expand page sidebar'}
             onClick={onToggleSidebar}
-            className={`p-2 rounded-lg transition-colors shrink-0 ${
+            className={`p-1.5 sm:p-2 rounded-lg transition-colors shrink-0 ${
               sidebarOpen
                 ? 'bg-zinc-100 dark:bg-white/[0.08] text-sky-600 dark:text-sky-400'
                 : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/[0.06]'
@@ -176,7 +178,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             type="button"
             aria-label="Library and PDF"
             onClick={onOpenDrawer}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.1] border border-zinc-200/70 dark:border-white/[0.06] transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.1] border border-zinc-200/70 dark:border-white/[0.06] transition-colors whitespace-nowrap shrink-0"
           >
             <BookOpen className="w-3.5 h-3.5 text-sky-500" />
             <span className="hidden sm:inline">Library</span>
@@ -243,21 +245,24 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         </div>
 
         {/* Right Zone: Studio Utilities & Primary Export Action */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
           {pwaButton}
 
           <button
             type="button"
-            aria-label="Tablet shortcuts and tips"
-            title="Keyboard & Tablet Shortcuts"
-            onClick={() => setShowShortcuts((s) => !s)}
-            className={`hidden md:flex p-2 rounded-lg transition-colors ${
+            data-testid="shortcuts-button"
+            aria-label="Keyboard and tablet shortcuts"
+            aria-expanded={showShortcuts}
+            title="Keyboard & Tablet Shortcuts (?)"
+            onClick={onToggleShortcuts}
+            className={`flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               showShortcuts
-                ? 'bg-sky-500/15 text-sky-500'
-                : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/[0.06]'
+                ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30'
+                : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.06] border border-transparent'
             }`}
           >
-            <HelpCircle className="w-4 h-4" />
+            <Keyboard className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+            <span className="hidden md:inline">Shortcuts</span>
           </button>
 
           <button
@@ -265,7 +270,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             aria-label={isFullscreen ? 'Exit fullscreen focus mode' : 'Enter fullscreen focus mode'}
             title={isFullscreen ? 'Exit Focus Fullscreen (F)' : 'Focus Fullscreen (F)'}
             onClick={onToggleFullscreen}
-            className={`p-2 rounded-lg transition-colors ${
+            className={`p-1.5 sm:p-2 rounded-lg transition-colors ${
               isFullscreen
                 ? 'bg-sky-500/15 text-sky-500'
                 : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/[0.06]'
@@ -278,7 +283,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             type="button"
             aria-label={uiDark ? 'Switch workspace to light mode' : 'Switch workspace to dark mode'}
             onClick={onToggleUiDark}
-            className="p-2 rounded-lg text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors"
+            className="p-1.5 sm:p-2 rounded-lg text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/[0.06] transition-colors"
           >
             {uiDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -288,7 +293,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             aria-label="Export PDF"
             onClick={onExportPdf}
             disabled={isExportingPdf}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 disabled:opacity-60 text-xs font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0 ml-1"
+            className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 disabled:opacity-60 text-xs font-semibold shadow-sm transition-colors whitespace-nowrap shrink-0 ml-0.5 sm:ml-1"
           >
             <FileDown className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{isExportingPdf ? 'Exporting...' : 'Export PDF'}</span>
@@ -296,45 +301,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </button>
         </div>
       </header>
-
-      {/* Shortcuts Popover (anchored cleanly under top-right header) */}
-      {showShortcuts && (
-        <div className="absolute top-14 right-4 z-50 w-80 rounded-2xl bg-white dark:bg-[#151922] border border-zinc-200 dark:border-white/[0.09] shadow-2xl p-4 text-xs">
-          <div className="flex items-center justify-between mb-2.5">
-            <span className="font-display font-semibold text-zinc-900 dark:text-zinc-100">
-              Tablet &amp; Studio Shortcuts
-            </span>
-            <button
-              type="button"
-              aria-label="Close shortcuts"
-              onClick={() => setShowShortcuts(false)}
-              className="p-1 rounded-md text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <ul className="space-y-1.5 text-zinc-600 dark:text-zinc-300 leading-relaxed">
-            <li>
-              <span className="font-mono text-sky-500">P / B / H / E / L</span> switch Fountain, Ballpoint, Highlighter, Eraser, Lasso
-            </li>
-            <li>
-              <span className="font-mono text-sky-500">F</span> toggles Fullscreen Focus mode
-            </li>
-            <li>
-              <span className="font-semibold text-zinc-800 dark:text-zinc-100">Hold still</span> at stroke end to snap lines, arrows, circles &amp; boxes
-            </li>
-            <li>
-              <span className="font-semibold text-zinc-800 dark:text-zinc-100">Barrel button / Right-click</span> erases instantly while writing
-            </li>
-            <li>
-              <span className="font-mono text-sky-500">Space + Drag</span> pans · <span className="font-mono text-sky-500">Ctrl + Scroll</span> zooms
-            </li>
-            <li>
-              <span className="font-mono text-sky-500">Ctrl + V</span> pastes images · drag &amp; drop PDFs or images onto any page
-            </li>
-          </ul>
-        </div>
-      )}
 
       {/* Floating Precision Studio Tool Dock */}
       <div className="mt-2.5 mx-2.5 px-2 py-1.5 rounded-2xl bg-white dark:bg-[#151922] border border-zinc-200/90 dark:border-white/[0.08] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.45)] flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 max-w-[97vw]">
