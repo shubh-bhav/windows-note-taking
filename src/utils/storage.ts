@@ -181,7 +181,7 @@ async function fsReadJsonFile<T>(dir: FileSystemDirectoryHandle, filename: strin
 async function fsWriteJsonFile(dir: FileSystemDirectoryHandle, filename: string, data: unknown): Promise<void> {
   const fileHandle = await dir.getFileHandle(filename, { create: true });
   const writable = await fileHandle.createWritable();
-  await writable.write(JSON.stringify(data, null, 2));
+  await writable.write(JSON.stringify(data));
   await writable.close();
 }
 
@@ -205,11 +205,15 @@ async function fsListNotebooks(root: FileSystemDirectoryHandle): Promise<Noteboo
   return notebooks.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+let cachedElectronFolderActive: boolean | null = null;
+
 async function isElectronFolderActive(): Promise<boolean> {
   if (typeof window === 'undefined' || !window.vellumDesktop) return false;
+  if (cachedElectronFolderActive !== null) return cachedElectronFolderActive;
   try {
     const info = await window.vellumDesktop.getStorageInfo();
-    return info.mode === 'folder' && Boolean(info.folderPath);
+    cachedElectronFolderActive = info.mode === 'folder' && Boolean(info.folderPath);
+    return cachedElectronFolderActive;
   } catch {
     return false;
   }
@@ -218,7 +222,9 @@ async function isElectronFolderActive(): Promise<boolean> {
 export async function getStorageLocationStatus(): Promise<StorageLocationStatus> {
   if (typeof window !== 'undefined' && window.vellumDesktop) {
     const info = await window.vellumDesktop.getStorageInfo();
-    if (info.mode === 'folder' && info.folderPath) {
+    const isFolder = info.mode === 'folder' && Boolean(info.folderPath);
+    cachedElectronFolderActive = isFolder;
+    if (isFolder && info.folderPath) {
       return {
         backend: 'electron-folder',
         canPickFolder: true,
@@ -453,6 +459,7 @@ export async function chooseStorageFolderAndSync(
         notebooks: currentNotebooks,
       };
     }
+    cachedElectronFolderActive = Boolean(result.folderPath);
     const existingTarget = await listNotebooks();
     const merged = mergeNotebooks(existingTarget, currentNotebooks);
     for (const asset of assetsToMigrate) {
@@ -548,6 +555,7 @@ export async function resetStorageFolderAndSync(
 
   if (typeof window !== 'undefined' && window.vellumDesktop) {
     await window.vellumDesktop.resetStorageFolder();
+    cachedElectronFolderActive = false;
   } else {
     activeBrowserFolderHandle = null;
     await idbDeleteMeta(META_BROWSER_FOLDER_HANDLE);

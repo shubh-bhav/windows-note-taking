@@ -8,7 +8,7 @@ import {
   Palette,
   Trash2,
 } from 'lucide-react';
-import { strokeToSvgPath } from '../engine/inkEngine';
+import { drawStrokeOnCanvas } from '../engine/inkEngine';
 import { NotePage, PageTemplate, PageTheme } from '../types/notebook';
 import { normalizeHexColor } from '../utils/pageColor';
 import {
@@ -158,6 +158,55 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
   }) => {
     const thumbW = 148;
     const thumbH = Math.round((page.height / page.width) * thumbW);
+    const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const hasDrawnOnceRef = useRef(false);
+
+    useEffect(() => {
+      const canvas = thumbCanvasRef.current;
+      if (!canvas) return;
+
+      const drawThumbnail = () => {
+        const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+        const pixelW = Math.max(1, Math.round(thumbW * dpr));
+        const pixelH = Math.max(1, Math.round(thumbH * dpr));
+        if (canvas.width !== pixelW) canvas.width = pixelW;
+        if (canvas.height !== pixelH) canvas.height = pixelH;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, pixelW, pixelH);
+        ctx.setTransform(pixelW / page.width, 0, 0, pixelH / page.height, 0, 0);
+
+        for (const s of page.strokes) {
+          drawStrokeOnCanvas(
+            ctx,
+            s,
+            false,
+            s.tool === 'highlighter' ? 0.35 : s.opacity
+          );
+        }
+        ctx.globalAlpha = 1;
+        hasDrawnOnceRef.current = true;
+      };
+
+      let timerId: number | null = null;
+      let rafId: number | null = null;
+
+      if (!hasDrawnOnceRef.current) {
+        rafId = window.requestAnimationFrame(drawThumbnail);
+      } else {
+        timerId = window.setTimeout(() => {
+          rafId = window.requestAnimationFrame(drawThumbnail);
+        }, 120);
+      }
+
+      return () => {
+        if (timerId !== null) window.clearTimeout(timerId);
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+      };
+    }, [page.strokes, page.width, page.height, thumbW, thumbH]);
 
     return (
       <div
@@ -211,24 +260,11 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
                 {txt.content}
               </div>
             ))}
-            {/* Mini Vector SVG */}
-            <svg
-              viewBox={`0 0 ${page.width} ${page.height}`}
+            {/* Mini Canvas Strokes */}
+            <canvas
+              ref={thumbCanvasRef}
               className="absolute inset-0 w-full h-full pointer-events-none"
-            >
-              {page.strokes.map((s) => {
-                const d = strokeToSvgPath(s);
-                if (!d) return null;
-                return (
-                  <path
-                    key={s.id}
-                    d={d}
-                    fill={s.color}
-                    fillOpacity={s.tool === 'highlighter' ? 0.35 : s.opacity}
-                  />
-                );
-              })}
-            </svg>
+            />
           </div>
         </button>
 

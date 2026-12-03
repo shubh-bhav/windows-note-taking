@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canAppendIncrementalStroke,
   eraseStrokesByStroke,
   eraseStrokesPrecision,
   generateStrokeOutline,
@@ -296,4 +297,16 @@ test('fast sparse handwriting loops preserve curve height and avoid centripetal 
     assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y));
     assert.ok(pt.x >= 40 && pt.x <= 105 && pt.y >= 40 && pt.y <= 108);
   }
+});
+
+test('canAppendIncrementalStroke detects single-stroke append vs mutation/erase/reorder', () => {
+  const s1 = makeStroke([{ x: 0, y: 0, pressure: 0.5 }, { x: 10, y: 10, pressure: 0.5 }], { id: 'a' });
+  const s2 = makeStroke([{ x: 20, y: 20, pressure: 0.5 }, { x: 30, y: 30, pressure: 0.5 }], { id: 'b' });
+  const s3 = makeStroke([{ x: 40, y: 40, pressure: 0.5 }, { x: 50, y: 50, pressure: 0.5 }], { id: 'c' });
+
+  assert.equal(canAppendIncrementalStroke([s1], [s1, s2]), true);
+  assert.equal(canAppendIncrementalStroke([], [s1]), true);
+  assert.equal(canAppendIncrementalStroke([s1, s2], [s1, s2]), false);
+  assert.equal(canAppendIncrementalStroke([s1, s2], [s1]), false);
+  assert.equal(canAppendIncrementalStroke([s1, s2], [{ ...s1 }, s2, s3]), false);
 });

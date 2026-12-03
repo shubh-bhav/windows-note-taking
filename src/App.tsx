@@ -226,6 +226,25 @@ export default function App() {
     () => notebooks.find((n) => n.id === activeNotebookId) ?? notebooks[0],
     [notebooks, activeNotebookId]
   );
+  const activeNotebookRef = useRef<Notebook | undefined>(activeNotebook);
+  activeNotebookRef.current = activeNotebook;
+
+  const dirtyNotebookRef = useRef<Notebook | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const lastSavedStampRef = useRef<string>('');
+
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = dirtyNotebookRef.current;
+    if (pending) {
+      dirtyNotebookRef.current = null;
+      lastSavedStampRef.current = `${pending.id}:${pending.updatedAt}`;
+      saveNotebook(pending).catch(() => {});
+    }
+  }, []);
 
   // Persist active notebook ID
   useEffect(() => {
@@ -234,14 +253,47 @@ export default function App() {
     }
   }, [activeNotebookId]);
 
-  // Auto-save active notebook changes to IndexedDB (debounced 250ms)
+  // Auto-save active notebook changes (debounced 900ms so pauses between words never stall pen capture)
   useEffect(() => {
     if (!isLoaded || !activeNotebook) return;
-    const t = window.setTimeout(() => {
-      saveNotebook(activeNotebook).catch(() => {});
-    }, 250);
-    return () => window.clearTimeout(t);
+    const stamp = `${activeNotebook.id}:${activeNotebook.updatedAt}`;
+    if (lastSavedStampRef.current === '') {
+      lastSavedStampRef.current = stamp;
+      return;
+    }
+    if (lastSavedStampRef.current === stamp) return;
+
+    dirtyNotebookRef.current = activeNotebook;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      const toSave = dirtyNotebookRef.current;
+      if (toSave) {
+        dirtyNotebookRef.current = null;
+        lastSavedStampRef.current = `${toSave.id}:${toSave.updatedAt}`;
+        saveNotebook(toSave).catch(() => {});
+      }
+    }, 900);
   }, [activeNotebook, isLoaded]);
+
+  // Flush any pending notebook edits immediately when hiding window or closing app
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushPendingSave();
+    };
+    const onBeforeUnload = () => {
+      flushPendingSave();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      flushPendingSave();
+    };
+  }, [flushPendingSave]);
 
   const mutateActiveNotebook = useCallback(
     (updater: (nb: Notebook) => Notebook, pushUndo = true) => {
@@ -262,25 +314,27 @@ export default function App() {
 
   const handleUndo = useCallback(() => {
     setUndoStack((prev) => {
-      if (prev.length === 0 || !activeNotebook) return prev;
+      const currentNb = activeNotebookRef.current;
+      if (prev.length === 0 || !currentNb) return prev;
       const previous = prev[prev.length - 1];
-      setRedoStack((r) => [...r, activeNotebook]);
+      setRedoStack((r) => [...r, currentNb]);
       setNotebooks((nbs) => nbs.map((n) => (n.id === previous.id ? previous : n)));
       setSelection(null);
       return prev.slice(0, -1);
     });
-  }, [activeNotebook]);
+  }, []);
 
   const handleRedo = useCallback(() => {
     setRedoStack((prev) => {
-      if (prev.length === 0 || !activeNotebook) return prev;
+      const currentNb = activeNotebookRef.current;
+      if (prev.length === 0 || !currentNb) return prev;
       const next = prev[prev.length - 1];
-      setUndoStack((u) => [...u, activeNotebook]);
+      setUndoStack((u) => [...u, currentNb]);
       setNotebooks((nbs) => nbs.map((n) => (n.id === next.id ? next : n)));
       setSelection(null);
       return prev.slice(0, -1);
     });
-  }, [activeNotebook]);
+  }, []);
 
   const handleFitWidth = useCallback(() => {
     const vp = viewportRef.current;
@@ -562,8 +616,8 @@ export default function App() {
 
   const handleEraseAt = useCallback(
     (pageId: string, x: number, y: number, isFirstInBatch: boolean) => {
-      if (isFirstInBatch && activeNotebook) {
-        eraseSnapshotRef.current = activeNotebook;
+      if (isFirstInBatch && activeNotebookRef.current) {
+        eraseSnapshotRef.current = activeNotebookRef.current;
       }
       const radiusPage = eraserSizePx;
 
@@ -597,22 +651,23 @@ export default function App() {
         })
       );
     },
-    [activeNotebook, activeNotebookId, eraserMode, eraserSizePx, eraserHighlighterOnly]
+    [activeNotebookId, eraserMode, eraserSizePx, eraserHighlighterOnly]
   );
 
   const handleEndEraseBatch = useCallback(
     (pageId: string) => {
       const snap = eraseSnapshotRef.current;
       eraseSnapshotRef.current = null;
-      if (!snap || !activeNotebook) return;
+      const currentNb = activeNotebookRef.current;
+      if (!snap || !currentNb) return;
       const before = snap.pages.find((p) => p.id === pageId)?.strokes;
-      const after = activeNotebook.pages.find((p) => p.id === pageId)?.strokes;
+      const after = currentNb.pages.find((p) => p.id === pageId)?.strokes;
       if (before !== after) {
         setUndoStack((u) => [...u.slice(-39), snap]);
         setRedoStack([]);
       }
     },
-    [activeNotebook]
+    []
   );
 
   // Lasso selection
@@ -634,7 +689,7 @@ export default function App() {
 
   const handleCompleteLasso = useCallback(
     (pageId: string, polygon: Vec2[]) => {
-      const page = activeNotebook?.pages.find((p) => p.id === pageId);
+      const page = activeNotebookRef.current?.pages.find((p) => p.id === pageId);
       if (!page) return;
       const strokeIds = page.strokes.filter((s) => isStrokeInLasso(s, polygon)).map((s) => s.id);
       const imageIds = page.images.filter((i) => isImageInLasso(i, polygon)).map((i) => i.id);
@@ -649,14 +704,14 @@ export default function App() {
         bounds: computeSelectionBounds(page, strokeIds, imageIds),
       });
     },
-    [activeNotebook]
+    []
   );
 
   const handleMoveSelection = useCallback(
     (dx: number, dy: number, commit: boolean) => {
-      if (!selection || !activeNotebook) return;
+      if (!selection || !activeNotebookRef.current) return;
       if (!transformSnapshotRef.current && !commit) {
-        transformSnapshotRef.current = activeNotebook;
+        transformSnapshotRef.current = activeNotebookRef.current;
       }
 
       if (dx !== 0 || dy !== 0) {
@@ -699,14 +754,14 @@ export default function App() {
         setRedoStack([]);
       }
     },
-    [selection, activeNotebook, activeNotebookId]
+    [selection, activeNotebookId]
   );
 
   const handleScaleSelection = useCallback(
     (ox: number, oy: number, sx: number, sy: number, commit: boolean) => {
-      if (!selection || !activeNotebook) return;
+      if (!selection || !activeNotebookRef.current) return;
       if (!transformSnapshotRef.current && !commit) {
-        transformSnapshotRef.current = activeNotebook;
+        transformSnapshotRef.current = activeNotebookRef.current;
       }
 
       if (sx !== 1 || sy !== 1) {
@@ -757,14 +812,14 @@ export default function App() {
         setRedoStack([]);
       }
     },
-    [selection, activeNotebook, activeNotebookId]
+    [selection, activeNotebookId]
   );
 
   const handleRotateSelection = useCallback(
     (cx: number, cy: number, angleRad: number, commit: boolean) => {
-      if (!selection || !activeNotebook) return;
+      if (!selection || !activeNotebookRef.current) return;
       if (!transformSnapshotRef.current && !commit) {
-        transformSnapshotRef.current = activeNotebook;
+        transformSnapshotRef.current = activeNotebookRef.current;
       }
 
       if (angleRad !== 0) {
@@ -808,7 +863,7 @@ export default function App() {
         setRedoStack([]);
       }
     },
-    [selection, activeNotebook, activeNotebookId]
+    [selection, activeNotebookId]
   );
 
   const handleRecolorSelection = useCallback(
@@ -1006,8 +1061,8 @@ export default function App() {
 
   const handleUpdateText = useCallback(
     (pageId: string, textId: string, patch: Partial<PageText>, commit = false) => {
-      if (!transformSnapshotRef.current && !commit && activeNotebook) {
-        transformSnapshotRef.current = activeNotebook;
+      if (!transformSnapshotRef.current && !commit && activeNotebookRef.current) {
+        transformSnapshotRef.current = activeNotebookRef.current;
       }
       if (Object.keys(patch).length > 0) {
         setNotebooks((prev) =>
@@ -1035,7 +1090,7 @@ export default function App() {
         setRedoStack([]);
       }
     },
-    [activeNotebook, activeNotebookId]
+    [activeNotebookId]
   );
 
   const handleDeleteText = useCallback(
@@ -1326,8 +1381,8 @@ export default function App() {
 
   const handleUpdateImage = useCallback(
     (pageId: string, imageId: string, patch: Partial<PageImage>, commit = false) => {
-      if (!transformSnapshotRef.current && !commit && activeNotebook) {
-        transformSnapshotRef.current = activeNotebook;
+      if (!transformSnapshotRef.current && !commit && activeNotebookRef.current) {
+        transformSnapshotRef.current = activeNotebookRef.current;
       }
       if (Object.keys(patch).length > 0) {
         setNotebooks((prev) =>
@@ -1355,7 +1410,7 @@ export default function App() {
         setRedoStack([]);
       }
     },
-    [activeNotebook, activeNotebookId]
+    [activeNotebookId]
   );
 
   const handleDeleteImage = useCallback(
@@ -1556,6 +1611,7 @@ export default function App() {
     customBgColor?: string,
     pageSize?: { width: number; height: number }
   ) => {
+    flushPendingSave();
     const nb = createBlankNotebook(title, template, theme, customBgColor, pageSize);
     await saveNotebook(nb);
     setNotebooks((prev) => [nb, ...prev]);
@@ -1567,6 +1623,7 @@ export default function App() {
 
   const handleDeleteNotebook = async (id: string) => {
     if (notebooks.length <= 1) return;
+    flushPendingSave();
     await deleteNotebookById(id);
     const remaining = notebooks.filter((n) => n.id !== id);
     setNotebooks(remaining);
@@ -1588,6 +1645,7 @@ export default function App() {
 
       const firstPageId = pages[0].id;
       if (target === 'new') {
+        flushPendingSave();
         const nb: Notebook = {
           id: `nb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
           title: file.name.replace(/\.pdf$/i, ''),
@@ -1630,6 +1688,7 @@ export default function App() {
   };
 
   const handleChooseStorageFolder = async () => {
+    flushPendingSave();
     const res = await chooseStorageFolderAndSync(notebooks, activeNotebookId);
     setStorageStatus(res.status);
     if (!res.canceled && res.notebooks.length > 0) {
@@ -1641,6 +1700,7 @@ export default function App() {
   };
 
   const handleReconnectStorageFolder = async () => {
+    flushPendingSave();
     const res = await reconnectBrowserStorageFolder(notebooks, activeNotebookId);
     setStorageStatus(res.status);
     if (res.notebooks.length > 0) {
@@ -1652,6 +1712,7 @@ export default function App() {
   };
 
   const handleResetStorageFolder = async () => {
+    flushPendingSave();
     const res = await resetStorageFolderAndSync(notebooks, activeNotebookId);
     setStorageStatus(res.status);
     if (res.notebooks.length > 0) {
@@ -1684,6 +1745,7 @@ export default function App() {
   };
 
   const handleImportNoteBackup = async (file: File) => {
+    flushPendingSave();
     const text = await file.text();
     const parsed = JSON.parse(text) as NotebookBackupPayload;
     const restored = await restoreNotebookBackupPayload(parsed);
@@ -2058,6 +2120,7 @@ export default function App() {
         activeNotebookId={activeNotebook.id}
         activeNotebook={activeNotebook}
         onSelectNotebook={(id) => {
+          flushPendingSave();
           setActiveNotebookId(id);
           const found = notebooks.find((n) => n.id === id);
           setActivePageId(found?.pages[0]?.id ?? '');

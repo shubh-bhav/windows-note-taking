@@ -87,7 +87,7 @@ function createFolderStorage(folderPath) {
     const safeId = sanitizeStorageId(notebook.id);
     await ensureDirs();
     const target = resolveConfinedPath(baseDir, 'notebooks', `${safeId}.json`);
-    await atomicWriteFile(target, JSON.stringify(notebook, null, 2));
+    await atomicWriteFile(target, JSON.stringify(notebook));
   }
 
   async function deleteNotebook(id) {

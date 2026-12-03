@@ -515,6 +515,8 @@ export function strokePointsToSvgPath(
   return outlineToQuadraticSvgPath(generateStrokeOutline(transientStroke, isComplete));
 }
 
+const path2dCache = new WeakMap<Stroke, Path2D>();
+
 /**
  * Converts a stroke's variable-width outline polygon into a smooth quadratic-Bezier SVG path string.
  * Results are WeakMap-cached per immutable Stroke object for O(1) re-renders.
@@ -535,6 +537,54 @@ export function strokeToSvgPath(stroke: Stroke): string {
   pathStr = outlineToQuadraticSvgPath(outline);
   svgPathCache.set(stroke, pathStr);
   return pathStr;
+}
+
+/**
+ * Returns a WeakMap-cached Path2D object for hardware-accelerated Skia canvas drawing.
+ */
+export function strokeToPath2D(stroke: Stroke): Path2D | null {
+  if (typeof Path2D === 'undefined') return null;
+  const cached = path2dCache.get(stroke);
+  if (cached) return cached;
+  const d = strokeToSvgPath(stroke);
+  if (!d) return null;
+  const path2d = new Path2D(d);
+  path2dCache.set(stroke, path2d);
+  return path2d;
+}
+
+/**
+ * Draws a single vector stroke onto a 2D canvas using its cached Path2D outline.
+ */
+export function drawStrokeOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  isSelected = false,
+  overrideOpacity?: number
+): void {
+  const path2d = strokeToPath2D(stroke);
+  if (!path2d) return;
+  ctx.globalAlpha = clamp(overrideOpacity ?? stroke.opacity, 0, 1);
+  ctx.fillStyle = stroke.color;
+  ctx.fill(path2d);
+  if (isSelected) {
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = stroke.tool === 'highlighter' ? 1.5 : 1.2;
+    ctx.stroke(path2d);
+  }
+}
+
+/**
+ * Checks whether `next` is strictly `prev` plus one newly appended stroke so canvas layers
+ * can paint only the new stroke in O(1) instead of redrawing thousands of existing strokes.
+ */
+export function canAppendIncrementalStroke(prev: Stroke[], next: Stroke[]): boolean {
+  if (next.length !== prev.length + 1) return false;
+  for (let i = 0; i < prev.length; i++) {
+    if (prev[i] !== next[i]) return false;
+  }
+  return true;
 }
 
 /**
