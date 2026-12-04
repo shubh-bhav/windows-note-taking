@@ -11,6 +11,7 @@ import {
   ImagePlus,
   Keyboard,
   Lasso,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   Moon,
@@ -34,6 +35,8 @@ interface TopToolbarProps {
   pageCount: number;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  gridOverviewOpen: boolean;
+  onToggleGridOverview: () => void;
   onOpenDrawer: () => void;
   uiDark: boolean;
   onToggleUiDark: () => void;
@@ -90,13 +93,15 @@ const QUICK_COLORS = [
   { name: 'Deep Ink', hex: '#0f172a' },
 ];
 
-export const TopToolbar: React.FC<TopToolbarProps> = ({
+export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
   notebookTitle,
   onRenameNotebook,
   pageNumber,
   pageCount,
   sidebarOpen,
   onToggleSidebar,
+  gridOverviewOpen,
+  onToggleGridOverview,
   onOpenDrawer,
   uiDark,
   onToggleUiDark,
@@ -200,11 +205,27 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           />
         </div>
 
-        {/* Center Zone: Page Indicator & Zoom Controls */}
+        {/* Center Zone: Page Grid Trigger & Zoom Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <span className="hidden lg:inline text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums mr-1">
-            Page {pageNumber} / {pageCount}
-          </span>
+          <button
+            type="button"
+            data-testid="toolbar-grid-overview"
+            aria-label="Open all pages grid overview"
+            aria-expanded={gridOverviewOpen}
+            title="All Pages Grid Overview (G)"
+            onClick={onToggleGridOverview}
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium tabular-nums transition-colors whitespace-nowrap shrink-0 border ${
+              gridOverviewOpen
+                ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30'
+                : 'bg-zinc-100 dark:bg-white/[0.05] hover:bg-zinc-200/80 dark:hover:bg-white/[0.1] text-zinc-700 dark:text-zinc-200 border-zinc-200/80 dark:border-white/[0.07]'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+            <span className="hidden sm:inline">Page</span>
+            <span>
+              {pageNumber} / {pageCount}
+            </span>
+          </button>
 
           <div className="flex items-center bg-zinc-100 dark:bg-white/[0.05] rounded-lg p-0.5 border border-zinc-200/80 dark:border-white/[0.07]">
             <button
@@ -727,4 +748,4 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       </div>
     </div>
   );
-};
+});

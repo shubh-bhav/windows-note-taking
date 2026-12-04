@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  BoundingBox,
   canAppendIncrementalStroke,
   clamp,
   dist,
+  drawLiveStrokeOnCanvas,
   drawStrokeOnCanvas,
   mmToPx,
   recognizeShape,
-  strokePointsToSvgPath,
   Vec2,
 } from '../engine/inkEngine';
 import {
@@ -31,6 +32,7 @@ interface PageCanvasProps {
   page: NotePage;
   pageNumber: number;
   isActivePage: boolean;
+  isNearViewport?: boolean;
   zoom: number;
   activeTool: ToolKind;
   penColor: string;
@@ -46,6 +48,7 @@ interface PageCanvasProps {
   editingTextId: string | null;
   selection: SelectionState | null;
   onActivatePage: (pageId: string) => void;
+  onDrawingStateChange?: (isDrawing: boolean) => void;
   onCommitStroke: (pageId: string, stroke: Stroke) => void;
   onEraseAt: (pageId: string, x: number, y: number, isFirstInBatch: boolean) => void;
   onEndEraseBatch: (pageId: string) => void;
@@ -76,6 +79,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     page,
     pageNumber,
     isActivePage,
+    isNearViewport = true,
     zoom,
     activeTool,
     penColor,
@@ -91,6 +95,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     editingTextId,
     selection,
     onActivatePage,
+    onDrawingStateChange,
     onCommitStroke,
     onEraseAt,
     onEndEraseBatch,
@@ -118,12 +123,12 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const surfaceRef = useRef<HTMLDivElement | null>(null);
     const committedHighlighterCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const committedInkCanvasRef = useRef<HTMLCanvasElement | null>(null);
-    const liveInkPathRef = useRef<SVGPathElement | null>(null);
-    const liveHighlighterPathRef = useRef<SVGPathElement | null>(null);
+    const liveInkCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const liveLassoPathRef = useRef<SVGPathElement | null>(null);
     const cursorIndicatorRef = useRef<HTMLDivElement | null>(null);
     const renderedStrokesRef = useRef<Stroke[]>([]);
     const renderedSpecKeyRef = useRef<string>('');
+    const liveDirtyRectRef = useRef<BoundingBox | null>(null);
 
     const isDrawingRef = useRef(false);
     const activePointerIdRef = useRef<number | null>(null);
@@ -146,11 +151,15 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const scaledW = Math.round(page.width * zoom);
     const scaledH = Math.round(page.height * zoom);
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const canvasScale = Math.min(Math.max(1, zoom * dpr), 4096 / Math.max(page.width, page.height));
+    const canvasScale = Math.min(Math.max(1, zoom * dpr), 2.5, 3072 / Math.max(page.width, page.height));
     const pixelW = Math.max(1, Math.round(page.width * canvasScale));
     const pixelH = Math.max(1, Math.round(page.height * canvasScale));
 
     const isDarkPaper = isDarkPageTheme(page.theme, page.customBgColor);
+    const hasHighlighterStrokes = useMemo(
+      () => page.strokes.some((s) => s.tool === 'highlighter'),
+      [page.strokes]
+    );
     const selectionKey = selection?.pageId === page.id ? selection.strokeIds.join(',') : '';
     const selectedStrokeSet = useMemo(
       () => new Set(selection?.pageId === page.id ? selection.strokeIds : []),
@@ -165,26 +174,71 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     };
 
     const clearLiveLayers = useCallback(() => {
-      if (liveInkPathRef.current) {
-        liveInkPathRef.current.setAttribute('d', '');
+      const liveCanvas = liveInkCanvasRef.current;
+      if (liveCanvas && liveCanvas.width > 0 && liveCanvas.height > 0) {
+        const ctx = liveCanvas.getContext('2d');
+        if (ctx) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          const prev = liveDirtyRectRef.current;
+          if (prev) {
+            const scaleX = liveCanvas.width / page.width;
+            const scaleY = liveCanvas.height / page.height;
+            const rx = Math.max(0, Math.floor(prev.x * scaleX) - 4);
+            const ry = Math.max(0, Math.floor(prev.y * scaleY) - 4);
+            const rw = Math.min(liveCanvas.width - rx, Math.ceil(prev.width * scaleX) + 8);
+            const rh = Math.min(liveCanvas.height - ry, Math.ceil(prev.height * scaleY) + 8);
+            if (rw > 0 && rh > 0) {
+              ctx.clearRect(rx, ry, rw, rh);
+            }
+          } else {
+            ctx.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
+          }
+        }
       }
-      if (liveHighlighterPathRef.current) {
-        liveHighlighterPathRef.current.setAttribute('d', '');
-      }
+      liveDirtyRectRef.current = null;
       if (liveLassoPathRef.current) {
         liveLassoPathRef.current.setAttribute('d', '');
       }
-    }, []);
+    }, [page.width, page.height]);
+
+    // Release live canvas GPU memory on inactive or off-screen pages when idle
+    useEffect(() => {
+      if ((!isActivePage || !isNearViewport) && !isDrawingRef.current) {
+        const liveCanvas = liveInkCanvasRef.current;
+        if (liveCanvas && (liveCanvas.width !== 0 || liveCanvas.height !== 0)) {
+          liveCanvas.width = 0;
+          liveCanvas.height = 0;
+          liveDirtyRectRef.current = null;
+        }
+      }
+    }, [isActivePage, isNearViewport]);
 
     // Paint committed strokes incrementally onto HiDPI canvases, then clear live preview in the same layout pass (zero flicker)
     useLayoutEffect(() => {
       const hlCanvas = committedHighlighterCanvasRef.current;
       const inkCanvas = committedInkCanvasRef.current;
+
+      if (!isNearViewport) {
+        if (hlCanvas && (hlCanvas.width !== 0 || hlCanvas.height !== 0)) {
+          hlCanvas.width = 0;
+          hlCanvas.height = 0;
+        }
+        if (inkCanvas && (inkCanvas.width !== 0 || inkCanvas.height !== 0)) {
+          inkCanvas.width = 0;
+          inkCanvas.height = 0;
+        }
+        renderedStrokesRef.current = [];
+        renderedSpecKeyRef.current = '';
+        return;
+      }
+
       if (hlCanvas && inkCanvas) {
         let resized = false;
-        if (hlCanvas.width !== pixelW || hlCanvas.height !== pixelH) {
-          hlCanvas.width = pixelW;
-          hlCanvas.height = pixelH;
+        const targetHlW = hasHighlighterStrokes ? pixelW : 0;
+        const targetHlH = hasHighlighterStrokes ? pixelH : 0;
+        if (hlCanvas.width !== targetHlW || hlCanvas.height !== targetHlH) {
+          hlCanvas.width = targetHlW;
+          hlCanvas.height = targetHlH;
           resized = true;
         }
         if (inkCanvas.width !== pixelW || inkCanvas.height !== pixelH) {
@@ -193,13 +247,13 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           resized = true;
         }
 
-        const hlCtx = hlCanvas.getContext('2d');
+        const hlCtx = hasHighlighterStrokes ? hlCanvas.getContext('2d') : null;
         const inkCtx = inkCanvas.getContext('2d');
         const scaleX = pixelW / page.width;
         const scaleY = pixelH / page.height;
-        const specKey = `${page.id}|${page.width}|${page.height}|${pixelW}|${pixelH}|${selectionKey}`;
+        const specKey = `${page.id}|${page.width}|${page.height}|${pixelW}|${pixelH}|${hasHighlighterStrokes ? 1 : 0}|${selectionKey}`;
 
-        if (hlCtx && inkCtx) {
+        if (inkCtx) {
           if (
             !resized &&
             renderedSpecKeyRef.current === specKey &&
@@ -207,24 +261,29 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           ) {
             const addedStroke = page.strokes[page.strokes.length - 1];
             const targetCtx = addedStroke.tool === 'highlighter' ? hlCtx : inkCtx;
-            targetCtx.save();
-            targetCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
-            drawStrokeOnCanvas(targetCtx, addedStroke, selectedStrokeSet.has(addedStroke.id));
-            targetCtx.restore();
+            if (targetCtx) {
+              targetCtx.save();
+              targetCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+              drawStrokeOnCanvas(targetCtx, addedStroke, selectedStrokeSet.has(addedStroke.id));
+              targetCtx.restore();
+            }
           } else {
-            hlCtx.setTransform(1, 0, 0, 1, 0, 0);
-            hlCtx.clearRect(0, 0, pixelW, pixelH);
+            if (hlCtx) {
+              hlCtx.setTransform(1, 0, 0, 1, 0, 0);
+              hlCtx.clearRect(0, 0, pixelW, pixelH);
+              hlCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+            }
             inkCtx.setTransform(1, 0, 0, 1, 0, 0);
             inkCtx.clearRect(0, 0, pixelW, pixelH);
-
-            hlCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
             inkCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
 
             for (const s of page.strokes) {
               const targetCtx = s.tool === 'highlighter' ? hlCtx : inkCtx;
-              drawStrokeOnCanvas(targetCtx, s, selectedStrokeSet.has(s.id));
+              if (targetCtx) {
+                drawStrokeOnCanvas(targetCtx, s, selectedStrokeSet.has(s.id));
+              }
             }
-            hlCtx.globalAlpha = 1;
+            if (hlCtx) hlCtx.globalAlpha = 1;
             inkCtx.globalAlpha = 1;
           }
 
@@ -236,7 +295,19 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (!isDrawingRef.current) {
         clearLiveLayers();
       }
-    }, [page.id, page.width, page.height, page.strokes, pixelW, pixelH, selectionKey, selectedStrokeSet, clearLiveLayers]);
+    }, [
+      isNearViewport,
+      hasHighlighterStrokes,
+      page.id,
+      page.width,
+      page.height,
+      page.strokes,
+      pixelW,
+      pixelH,
+      selectionKey,
+      selectedStrokeSet,
+      clearLiveLayers,
+    ]);
 
     const getPageCoords = useCallback(
       (clientX: number, clientY: number): Vec2 => {
@@ -287,8 +358,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     );
 
     /**
-     * Updates the live SVG vector <path> at display refresh rate using the exact same
-     * Catmull-Rom + variable-width vector outline math as committed strokes.
+     * Updates the live stroke directly on a 2D Canvas at display refresh rate using
+     * dirty-rect clearing (zero SVG string parsing or DOM mutation).
      */
     const flushLiveRender = useCallback(() => {
       rafIdRef.current = null;
@@ -311,39 +382,53 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         return;
       }
 
-      if (effectiveTool === 'highlighter') {
-        const pathEl = liveHighlighterPathRef.current;
-        if (!pathEl) return;
-        const snapped = snappedShapeRef.current;
-        const pts = snapped ? snapped.points : activePointsRef.current;
-        const d = strokePointsToSvgPath(
-          pts,
-          'highlighter',
-          penWidthMm,
-          Boolean(snapped),
-          Boolean(snapped),
-          snapped?.shapeType
-        );
-        pathEl.setAttribute('d', d);
-        return;
-      }
+      if (
+        effectiveTool === 'highlighter' ||
+        effectiveTool === 'fountain' ||
+        effectiveTool === 'ballpoint'
+      ) {
+        const liveCanvas = liveInkCanvasRef.current;
+        if (!liveCanvas) return;
+        if (liveCanvas.width !== pixelW || liveCanvas.height !== pixelH) {
+          liveCanvas.width = pixelW;
+          liveCanvas.height = pixelH;
+          liveDirtyRectRef.current = null;
+        }
+        const ctx = liveCanvas.getContext('2d');
+        if (!ctx) return;
 
-      if (effectiveTool === 'fountain' || effectiveTool === 'ballpoint') {
-        const pathEl = liveInkPathRef.current;
-        if (!pathEl) return;
+        const scaleX = pixelW / page.width;
+        const scaleY = pixelH / page.height;
+
+        const prevDirty = liveDirtyRectRef.current;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        if (prevDirty) {
+          const rx = Math.max(0, Math.floor(prevDirty.x * scaleX) - 4);
+          const ry = Math.max(0, Math.floor(prevDirty.y * scaleY) - 4);
+          const rw = Math.min(pixelW - rx, Math.ceil(prevDirty.width * scaleX) + 8);
+          const rh = Math.min(pixelH - ry, Math.ceil(prevDirty.height * scaleY) + 8);
+          if (rw > 0 && rh > 0) {
+            ctx.clearRect(rx, ry, rw, rh);
+          }
+        }
+
         const snapped = snappedShapeRef.current;
         const pts = snapped ? snapped.points : activePointsRef.current;
-        const d = strokePointsToSvgPath(
+        ctx.save();
+        ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+        liveDirtyRectRef.current = drawLiveStrokeOnCanvas(
+          ctx,
           pts,
           effectiveTool,
           penWidthMm,
-          Boolean(snapped),
+          penColor,
+          penOpacity,
           Boolean(snapped),
           snapped?.shapeType
         );
-        pathEl.setAttribute('d', d);
+        ctx.restore();
       }
-    }, [activeTool, penWidthMm]);
+    }, [activeTool, penWidthMm, penColor, penOpacity, pixelW, pixelH, page.width, page.height]);
 
     const scheduleLiveRender = useCallback(() => {
       if (rafIdRef.current !== null) return;
@@ -351,7 +436,14 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     }, [flushLiveRender]);
 
     useEffect(() => {
+      const invalidateRect = () => {
+        if (!isDrawingRef.current) surfaceRectRef.current = null;
+      };
+      window.addEventListener('scroll', invalidateRect, { passive: true, capture: true });
+      window.addEventListener('resize', invalidateRect, { passive: true });
       return () => {
+        window.removeEventListener('scroll', invalidateRect, true);
+        window.removeEventListener('resize', invalidateRect);
         clearSnapTimer();
         if (rafIdRef.current !== null) window.cancelAnimationFrame(rafIdRef.current);
       };
@@ -551,6 +643,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       const effectiveTool = useEraser ? 'eraser' : activeTool;
 
       isDrawingRef.current = true;
+      onDrawingStateChange?.(true);
       activePointerIdRef.current = e.pointerId;
       lastRecordedTimeRef.current = e.timeStamp;
       snappedShapeRef.current = null;
@@ -587,7 +680,6 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         if (e.pointerType === 'touch' && performance.now() - lastPenActivityTimeRef.current < 650) {
           return;
         }
-        surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
         const hoverPt = getPageCoords(e.clientX, e.clientY);
         updateCursorOverlay(hoverPt, false);
         onHoverPagePoint?.(page.id, hoverPt);
@@ -639,6 +731,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
 
       const effectiveTool = tempEraserRef.current ? 'eraser' : activeTool;
       isDrawingRef.current = false;
+      onDrawingStateChange?.(false);
       activePointerIdRef.current = null;
       tempEraserRef.current = false;
       updateCursorOverlay(endPt, false);
@@ -853,72 +946,65 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
             />
           </div>
 
-          {/* 3. Incremental HiDPI Highlighter Canvas + Live Vector Highlighter SVG */}
+          {/* 3. Lazy HiDPI Highlighter Canvas (0 bytes unless page contains highlighter strokes) */}
           <canvas
             ref={committedHighlighterCanvasRef}
-            width={pixelW}
-            height={pixelH}
+            width={isNearViewport && hasHighlighterStrokes ? pixelW : 0}
+            height={isNearViewport && hasHighlighterStrokes ? pixelH : 0}
             data-layer="highlighter"
             className="absolute inset-0 pointer-events-none"
             style={{
+              display: hasHighlighterStrokes ? 'block' : 'none',
               width: `${scaledW}px`,
               height: `${scaledH}px`,
               mixBlendMode: isDarkPaper ? undefined : 'multiply',
             }}
           />
-          <svg
-            viewBox={`0 0 ${page.width} ${page.height}`}
-            width={scaledW}
-            height={scaledH}
-            data-layer="live-highlighter"
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              mixBlendMode: isDarkPaper ? undefined : 'multiply',
-              willChange: 'contents',
-            }}
-          >
-            <path
-              ref={liveHighlighterPathRef}
-              d=""
-              fill={penColor}
-              fillOpacity={Math.min(penOpacity, 0.36)}
-            />
-          </svg>
 
-          {/* 4. Incremental HiDPI Ink Canvas + Live Vector Ink SVG */}
+          {/* 4. Incremental HiDPI Ink Canvas + Active-Only Direct Canvas2D Live Ink Layer */}
           <canvas
             ref={committedInkCanvasRef}
-            width={pixelW}
-            height={pixelH}
+            width={isNearViewport ? pixelW : 0}
+            height={isNearViewport ? pixelH : 0}
             data-layer="ink"
             className="absolute inset-0 pointer-events-none"
             style={{
               width: `${scaledW}px`,
               height: `${scaledH}px`,
-              transform: 'translateZ(0)',
+              transform: isActivePage && isNearViewport ? 'translateZ(0)' : undefined,
             }}
           />
-          <svg
-            viewBox={`0 0 ${page.width} ${page.height}`}
-            width={scaledW}
-            height={scaledH}
+          <canvas
+            ref={liveInkCanvasRef}
+            width={isActivePage && isNearViewport ? pixelW : 0}
+            height={isActivePage && isNearViewport ? pixelH : 0}
             data-layer="live-ink"
             className="absolute inset-0 pointer-events-none"
             style={{
-              willChange: 'contents',
-              transform: 'translateZ(0)',
+              width: `${scaledW}px`,
+              height: `${scaledH}px`,
+              mixBlendMode: activeTool === 'highlighter' && !isDarkPaper ? 'multiply' : undefined,
+              transform: isActivePage && isNearViewport ? 'translateZ(0)' : undefined,
             }}
-          >
-            <path ref={liveInkPathRef} d="" fill={penColor} fillOpacity={penOpacity} />
-            <path
-              ref={liveLassoPathRef}
-              d=""
-              fill="rgba(56, 189, 248, 0.08)"
-              stroke="#38bdf8"
-              strokeWidth={1.6 / zoom}
-              strokeDasharray={`${6 / zoom} ${4 / zoom}`}
-            />
-          </svg>
+          />
+          {activeTool === 'lasso' && isActivePage && isNearViewport && (
+            <svg
+              viewBox={`0 0 ${page.width} ${page.height}`}
+              width={scaledW}
+              height={scaledH}
+              data-layer="live-lasso"
+              className="absolute inset-0 pointer-events-none"
+            >
+              <path
+                ref={liveLassoPathRef}
+                d=""
+                fill="rgba(56, 189, 248, 0.08)"
+                stroke="#38bdf8"
+                strokeWidth={1.6 / zoom}
+                strokeDasharray={`${6 / zoom} ${4 / zoom}`}
+              />
+            </svg>
+          )}
 
           {/* 5. Selected Text Controls Overlay (above ink strokes so action bar is never obscured) */}
           {(selectedTextId || editingTextId) && (page.texts?.length ?? 0) > 0 && (

@@ -10,10 +10,11 @@ interface PageBackgroundProps {
   page: NotePage;
   zoom: number;
   isThumbnail?: boolean;
+  idPrefix?: string;
 }
 
 export const PageBackground: React.FC<PageBackgroundProps> = React.memo(
-  ({ page, zoom, isThumbnail = false }) => {
+  ({ page, zoom, isThumbnail = false, idPrefix = 'main' }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const palette = getPagePalette(page.theme, page.customBgColor);
 
@@ -55,7 +56,7 @@ export const PageBackground: React.FC<PageBackgroundProps> = React.memo(
     }
 
     const colorSlug = (page.customBgColor ?? '').replace(/[^a-zA-Z0-9]/g, '');
-    const patternId = `tpl-${page.template}-${page.theme}-${colorSlug}-${page.id}`;
+    const patternId = `tpl-${idPrefix}-${page.template}-${page.theme}-${colorSlug}-${page.id}`;
 
     return (
       <div

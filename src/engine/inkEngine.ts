@@ -587,6 +587,116 @@ export function canAppendIncrementalStroke(prev: Stroke[], next: Stroke[]): bool
   return true;
 }
 
+function traceOutlineQuadraticPath(ctx: CanvasRenderingContext2D, outline: Vec2[]): BoundingBox | null {
+  const len = outline.length;
+  if (len < 3) return null;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  ctx.beginPath();
+  const firstMidX = (outline[0].x + outline[1].x) * 0.5;
+  const firstMidY = (outline[0].y + outline[1].y) * 0.5;
+  ctx.moveTo(firstMidX, firstMidY);
+
+  for (let i = 0; i < len; i++) {
+    const p = outline[i];
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+    if (i >= 1) {
+      const next = outline[i + 1 < len ? i + 1 : 0];
+      ctx.quadraticCurveTo(p.x, p.y, (p.x + next.x) * 0.5, (p.y + next.y) * 0.5);
+    }
+  }
+  ctx.closePath();
+
+  const pad = 4;
+  return {
+    x: minX - pad,
+    y: minY - pad,
+    width: maxX - minX + pad * 2,
+    height: maxY - minY + pad * 2,
+  };
+}
+
+/**
+ * Draws an in-progress live stroke directly onto a 2D canvas without SVG string
+ * serialization or DOM mutation, returning its page-space dirty bounding box.
+ */
+export function drawLiveStrokeOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  points: StrokePoint[],
+  tool: PenToolKind,
+  widthMm: number,
+  color: string,
+  opacity: number,
+  isShape = false,
+  shapeType?: ShapeKind
+): BoundingBox | null {
+  if (points.length === 0) return null;
+
+  const effectiveOpacity = clamp(tool === 'highlighter' ? Math.min(opacity, 0.36) : opacity, 0, 1);
+
+  if (isShape && shapeType && shapeType !== 'circle') {
+    const transientStroke: Stroke = {
+      id: '',
+      tool,
+      color,
+      widthMm,
+      opacity: effectiveOpacity,
+      points,
+      isShape,
+      shapeType,
+      createdAt: 0,
+    };
+    const path2d =
+      typeof Path2D !== 'undefined'
+        ? new Path2D(generateRoundedPolylineOutlinePath(transientStroke))
+        : null;
+    if (path2d) {
+      ctx.globalAlpha = effectiveOpacity;
+      ctx.fillStyle = color;
+      ctx.fill(path2d);
+      ctx.globalAlpha = 1;
+      const b = getPointsBounds(points);
+      const pad = mmToPx(widthMm) * 1.5 + 8;
+      return {
+        x: b.x - pad,
+        y: b.y - pad,
+        width: b.width + pad * 2,
+        height: b.height + pad * 2,
+      };
+    }
+  }
+
+  const outline = generateStrokeOutline(
+    {
+      id: '',
+      tool,
+      color,
+      widthMm,
+      opacity: effectiveOpacity,
+      points,
+      isShape,
+      shapeType,
+      createdAt: 0,
+    },
+    Boolean(isShape)
+  );
+  const bounds = traceOutlineQuadraticPath(ctx, outline);
+  if (!bounds) return null;
+
+  ctx.globalAlpha = effectiveOpacity;
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  return bounds;
+}
+
 /**
  * Generates an open SVG center-line path for sharp vector shapes (line, arrow, rectangle, triangle)
  * used both in SVG rendering and PDF export.

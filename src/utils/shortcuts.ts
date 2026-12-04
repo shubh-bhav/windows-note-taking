@@ -28,6 +28,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Navigation & View',
     items: [
       { keys: ['Space', 'Drag'], label: 'Pan around page' },
+      { keys: ['G'], label: 'All Pages Grid Overview' },
       { keys: ['F'], label: 'Fullscreen Focus mode' },
       { keys: ['Ctrl', '='], label: 'Zoom in' },
       { keys: ['Ctrl', '-'], label: 'Zoom out' },

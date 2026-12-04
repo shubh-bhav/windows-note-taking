@@ -5,12 +5,14 @@ import {
   Copy,
   FilePlus2,
   FileUp,
+  LayoutGrid,
+  LayoutList,
   Palette,
+  Pencil,
   Trash2,
 } from 'lucide-react';
-import { drawStrokeOnCanvas } from '../engine/inkEngine';
 import { NotePage, PageTemplate, PageTheme } from '../types/notebook';
-import { normalizeHexColor } from '../utils/pageColor';
+import { getPagePalette, normalizeHexColor } from '../utils/pageColor';
 import {
   PAGE_SIZE_PRESETS,
   PageOrientation,
@@ -19,7 +21,8 @@ import {
   formatPageSizeSummary,
   getDimensionsForPreset,
 } from '../utils/pageSizes';
-import { PageBackground } from './PageBackground';
+import { SidebarViewMode } from '../utils/thumbnailCache';
+import { PageThumbnailPreview } from './PageThumbnailPreview';
 import { StudioSelect, StudioSelectOption } from './StudioSelect';
 
 interface PageSidebarProps {
@@ -28,6 +31,10 @@ interface PageSidebarProps {
   activePageId: string;
   applyGlobally: boolean;
   isImportingPdf?: boolean;
+  viewMode: SidebarViewMode;
+  onChangeViewMode: (mode: SidebarViewMode) => void;
+  onOpenGridOverview: () => void;
+  onRenamePage: (pageId: string, label: string) => void;
   onToggleApplyGlobally: (val: boolean) => void;
   onSelectPage: (pageId: string) => void;
   onAddBlankPage: () => void;
@@ -139,7 +146,9 @@ interface PageThumbnailCardProps {
   index: number;
   totalPages: number;
   isActive: boolean;
+  isVisible: boolean;
   onSelectPage: (pageId: string) => void;
+  onRenamePage: (pageId: string, label: string) => void;
   onMovePage: (pageId: string, dir: 'up' | 'down') => void;
   onDuplicatePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
@@ -151,66 +160,44 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
     index,
     totalPages,
     isActive,
+    isVisible,
     onSelectPage,
+    onRenamePage,
     onMovePage,
     onDuplicatePage,
     onDeletePage,
   }) => {
     const thumbW = 148;
     const thumbH = Math.round((page.height / page.width) * thumbW);
-    const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
-    const hasDrawnOnceRef = useRef(false);
+    const [isEditingTitle, setIsEditingTitle] = useState(false);
+    const [titleDraft, setTitleDraft] = useState(page.label ?? '');
+    const titleInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(() => {
-      const canvas = thumbCanvasRef.current;
-      if (!canvas) return;
-
-      const drawThumbnail = () => {
-        const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-        const pixelW = Math.max(1, Math.round(thumbW * dpr));
-        const pixelH = Math.max(1, Math.round(thumbH * dpr));
-        if (canvas.width !== pixelW) canvas.width = pixelW;
-        if (canvas.height !== pixelH) canvas.height = pixelH;
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, pixelW, pixelH);
-        ctx.setTransform(pixelW / page.width, 0, 0, pixelH / page.height, 0, 0);
-
-        for (const s of page.strokes) {
-          drawStrokeOnCanvas(
-            ctx,
-            s,
-            false,
-            s.tool === 'highlighter' ? 0.35 : s.opacity
-          );
-        }
-        ctx.globalAlpha = 1;
-        hasDrawnOnceRef.current = true;
-      };
-
-      let timerId: number | null = null;
-      let rafId: number | null = null;
-
-      if (!hasDrawnOnceRef.current) {
-        rafId = window.requestAnimationFrame(drawThumbnail);
-      } else {
-        timerId = window.setTimeout(() => {
-          rafId = window.requestAnimationFrame(drawThumbnail);
-        }, 120);
+      if (!isEditingTitle) {
+        setTitleDraft(page.label ?? '');
       }
+    }, [page.label, isEditingTitle]);
 
-      return () => {
-        if (timerId !== null) window.clearTimeout(timerId);
-        if (rafId !== null) window.cancelAnimationFrame(rafId);
-      };
-    }, [page.strokes, page.width, page.height, thumbW, thumbH]);
+    useEffect(() => {
+      if (isEditingTitle) {
+        titleInputRef.current?.focus();
+        titleInputRef.current?.select();
+      }
+    }, [isEditingTitle]);
+
+    const commitTitle = () => {
+      const trimmed = titleDraft.trim();
+      if (trimmed !== (page.label ?? '')) {
+        onRenamePage(page.id, trimmed);
+      }
+      setIsEditingTitle(false);
+    };
 
     return (
       <div
         data-testid={`thumbnail-page-${index + 1}`}
+        data-thumb-page-id={page.id}
         className={`group rounded-xl p-2 transition-colors border ${
           isActive
             ? 'bg-sky-500/10 border-sky-500/60'
@@ -227,56 +214,77 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
             className="relative rounded-md overflow-hidden shadow-sm border border-zinc-300/60 dark:border-white/[0.1]"
             style={{ width: `${thumbW}px`, height: `${thumbH}px` }}
           >
-            <PageBackground page={page} zoom={0.2} isThumbnail />
-            {/* Mini Images */}
-            {page.images.map((img) => (
-              <img
-                key={img.id}
-                src={img.dataUrl}
-                alt=""
-                className="absolute pointer-events-none object-cover"
-                style={{
-                  left: `${(img.x / page.width) * 100}%`,
-                  top: `${(img.y / page.height) * 100}%`,
-                  width: `${(img.width / page.width) * 100}%`,
-                  height: `${(img.height / page.height) * 100}%`,
-                  transform: `rotate(${img.rotation}deg)`,
-                }}
-              />
-            ))}
-            {/* Mini Pasted Texts */}
-            {(page.texts ?? []).map((txt) => (
-              <div
-                key={txt.id}
-                className="absolute pointer-events-none overflow-hidden whitespace-pre-wrap leading-tight"
-                style={{
-                  left: `${(txt.x / page.width) * 100}%`,
-                  top: `${(txt.y / page.height) * 100}%`,
-                  width: `${(txt.width / page.width) * 100}%`,
-                  color: txt.color,
-                  fontSize: `${Math.max(3, txt.fontSize * 0.18)}px`,
-                }}
-              >
-                {txt.content}
-              </div>
-            ))}
-            {/* Mini Canvas Strokes */}
-            <canvas
-              ref={thumbCanvasRef}
-              className="absolute inset-0 w-full h-full pointer-events-none"
+            <PageThumbnailPreview
+              page={page}
+              widthPx={thumbW}
+              heightPx={thumbH}
+              isVisible={isVisible}
+              idPrefix="sidebar"
             />
           </div>
         </button>
 
-        <div className="mt-2 flex items-center justify-between px-1">
-          <div className="flex items-center gap-1.5 min-w-0 text-xs font-medium text-zinc-600 dark:text-zinc-300 tabular-nums">
+        {/* Editable Page Title */}
+        <div className="mt-1.5 px-1">
+          {isEditingTitle ? (
+            <input
+              ref={titleInputRef}
+              type="text"
+              data-testid={`sidebar-page-title-input-${index + 1}`}
+              aria-label={`Page ${index + 1} title`}
+              value={titleDraft}
+              maxLength={80}
+              placeholder={`Page ${index + 1} title...`}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitTitle();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setTitleDraft(page.label ?? '');
+                  setIsEditingTitle(false);
+                }
+              }}
+              className="w-full px-1.5 py-0.5 rounded text-xs bg-white dark:bg-[#141821] border border-sky-500/60 text-zinc-900 dark:text-zinc-100 focus:outline-none"
+            />
+          ) : (
+            <div className="flex items-center justify-between gap-1 min-w-0">
+              <button
+                type="button"
+                data-testid={`sidebar-page-title-${index + 1}`}
+                onClick={() => setIsEditingTitle(true)}
+                title={page.label ? `${page.label} (click to rename)` : 'Add page title'}
+                className={`text-left text-xs truncate flex-1 min-w-0 rounded px-1 py-0.5 hover:bg-zinc-200/70 dark:hover:bg-white/[0.06] transition-colors ${
+                  page.label
+                    ? 'font-medium text-zinc-800 dark:text-zinc-200'
+                    : 'text-zinc-400 dark:text-zinc-500 opacity-0 group-hover:opacity-100 focus:opacity-100'
+                }`}
+              >
+                {page.label || 'Add title...'}
+              </button>
+              <button
+                type="button"
+                aria-label={`Rename page ${index + 1}`}
+                onClick={() => setIsEditingTitle(true)}
+                className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
+              >
+                <Pencil className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-1 flex items-center justify-between px-1">
+          <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
             <span>{String(index + 1).padStart(2, '0')}</span>
+            <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-600">·</span>
+            <span>{page.strokes.length}</span>
             {page.pdfRef && (
               <>
-                <span aria-hidden="true" className="text-zinc-400 dark:text-zinc-600">·</span>
-                <span className="text-[11px] font-medium text-sky-600 dark:text-sky-400">
-                  PDF
-                </span>
+                <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-600">·</span>
+                <span className="font-medium text-sky-600 dark:text-sky-400">PDF</span>
               </>
             )}
           </div>
@@ -323,12 +331,189 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
   }
 );
 
+interface PageCompactRowProps {
+  page: NotePage;
+  index: number;
+  totalPages: number;
+  isActive: boolean;
+  onSelectPage: (pageId: string) => void;
+  onRenamePage: (pageId: string, label: string) => void;
+  onMovePage: (pageId: string, dir: 'up' | 'down') => void;
+  onDuplicatePage: (pageId: string) => void;
+  onDeletePage: (pageId: string) => void;
+}
+
+const PageCompactRow: React.FC<PageCompactRowProps> = React.memo(
+  ({
+    page,
+    index,
+    totalPages,
+    isActive,
+    onSelectPage,
+    onRenamePage,
+    onMovePage,
+    onDuplicatePage,
+    onDeletePage,
+  }) => {
+    const palette = getPagePalette(page.theme, page.customBgColor);
+    const [isEditingTitle, setIsEditingTitle] = useState(false);
+    const [titleDraft, setTitleDraft] = useState(page.label ?? '');
+    const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+      if (!isEditingTitle) {
+        setTitleDraft(page.label ?? '');
+      }
+    }, [page.label, isEditingTitle]);
+
+    useEffect(() => {
+      if (isEditingTitle) {
+        titleInputRef.current?.focus();
+        titleInputRef.current?.select();
+      }
+    }, [isEditingTitle]);
+
+    const commitTitle = () => {
+      const trimmed = titleDraft.trim();
+      if (trimmed !== (page.label ?? '')) {
+        onRenamePage(page.id, trimmed);
+      }
+      setIsEditingTitle(false);
+    };
+
+    return (
+      <div
+        data-testid={`compact-page-${index + 1}`}
+        className={`group flex items-center gap-2 min-h-[40px] px-2.5 py-1.5 rounded-lg border transition-colors ${
+          isActive
+            ? 'bg-sky-500/10 border-sky-500/60'
+            : 'bg-white/70 dark:bg-white/[0.02] border-zinc-200/80 dark:border-white/[0.06] hover:border-zinc-300 dark:hover:border-white/[0.14]'
+        }`}
+      >
+        <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
+          {String(index + 1).padStart(2, '0')}
+        </span>
+        <span
+          aria-hidden="true"
+          className="w-3 h-3 rounded-sm border border-zinc-400/40 shrink-0"
+          style={{ backgroundColor: page.pdfRef ? '#ffffff' : palette.bg }}
+        />
+
+        {isEditingTitle ? (
+          <input
+            ref={titleInputRef}
+            type="text"
+            data-testid={`compact-page-title-input-${index + 1}`}
+            aria-label={`Page ${index + 1} title`}
+            value={titleDraft}
+            maxLength={80}
+            placeholder={`Page ${index + 1}`}
+            onChange={(e) => setTitleDraft(e.target.value)}
+            onBlur={commitTitle}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitTitle();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setTitleDraft(page.label ?? '');
+                setIsEditingTitle(false);
+              }
+            }}
+            className="flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs bg-white dark:bg-[#141821] border border-sky-500/60 text-zinc-900 dark:text-zinc-100 focus:outline-none"
+          />
+        ) : (
+          <button
+            type="button"
+            aria-label={`Go to page ${index + 1}`}
+            onClick={() => onSelectPage(page.id)}
+            onDoubleClick={() => setIsEditingTitle(true)}
+            className="flex-1 min-w-0 text-left flex items-center gap-1.5 focus:outline-none"
+          >
+            <span
+              className={`text-xs truncate ${
+                page.label
+                  ? 'font-medium text-zinc-800 dark:text-zinc-100'
+                  : 'text-zinc-600 dark:text-zinc-300'
+              }`}
+            >
+              {page.label || `Page ${index + 1}`}
+            </span>
+            {page.pdfRef && (
+              <span className="text-[10px] font-medium text-sky-600 dark:text-sky-400 shrink-0">
+                PDF
+              </span>
+            )}
+          </button>
+        )}
+
+        {!isEditingTitle && (
+          <div className="flex items-center shrink-0">
+            <span className="group-hover:hidden text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+              {page.strokes.length}
+            </span>
+            <div className="hidden group-hover:flex items-center gap-0.5">
+              <button
+                type="button"
+                aria-label={`Rename page ${index + 1}`}
+                onClick={() => setIsEditingTitle(true)}
+                className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500"
+              >
+                <Pencil className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Move page ${index + 1} up`}
+                disabled={index === 0}
+                onClick={() => onMovePage(page.id, 'up')}
+                className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500 disabled:opacity-25"
+              >
+                <ArrowUp className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Move page ${index + 1} down`}
+                disabled={index === totalPages - 1}
+                onClick={() => onMovePage(page.id, 'down')}
+                className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500 disabled:opacity-25"
+              >
+                <ArrowDown className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Duplicate page ${index + 1}`}
+                onClick={() => onDuplicatePage(page.id)}
+                className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500"
+              >
+                <Copy className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete page ${index + 1}`}
+                disabled={totalPages <= 1}
+                onClick={() => onDeletePage(page.id)}
+                className="p-1 rounded hover:bg-rose-500/20 text-zinc-500 hover:text-rose-500 disabled:opacity-25"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+
 export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   isOpen,
   pages,
   activePageId,
   applyGlobally,
   isImportingPdf,
+  viewMode,
+  onChangeViewMode,
+  onOpenGridOverview,
+  onRenamePage,
   onToggleApplyGlobally,
   onSelectPage,
   onAddBlankPage,
@@ -341,6 +526,8 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   onChangePageSize,
 }) => {
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const [visiblePageIds, setVisiblePageIds] = useState<Set<string>>(() => new Set());
   const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
   const currentCustomHex = normalizeHexColor(activePage?.customBgColor, '#1b2434');
   const [customPanelOpen, setCustomPanelOpen] = useState(false);
@@ -374,6 +561,52 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   useEffect(() => {
     setHexDraft(currentCustomHex);
   }, [currentCustomHex]);
+
+  const pageIdsKey = useMemo(() => pages.map((p) => p.id).join('|'), [pages]);
+
+  useEffect(() => {
+    const root = listScrollRef.current;
+    if (!isOpen || viewMode !== 'preview' || !root) {
+      setVisiblePageIds(new Set());
+      return;
+    }
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setVisiblePageIds((prev) => {
+          let changed = false;
+          const next = new Set(prev);
+          for (const entry of entries) {
+            const pid = (entry.target as HTMLElement).dataset.thumbPageId;
+            if (!pid) continue;
+            if (entry.isIntersecting) {
+              if (!next.has(pid)) {
+                next.add(pid);
+                changed = true;
+              }
+            } else if (next.has(pid)) {
+              next.delete(pid);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      {
+        root,
+        rootMargin: '140px 0px',
+        threshold: 0,
+      }
+    );
+
+    const els = root.querySelectorAll<HTMLElement>('[data-thumb-page-id]');
+    els.forEach((el) => observer.observe(el));
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [isOpen, viewMode, pageIdsKey]);
 
   if (!isOpen) return null;
 
@@ -661,11 +894,61 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
       </div>
 
       {/* Pages Header */}
-      <div className="px-3.5 py-2.5 flex items-center justify-between gap-1.5 border-b border-zinc-200/80 dark:border-white/[0.07]">
-        <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
-          {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
-        </span>
-        <div className="flex items-center gap-1.5 shrink-0">
+      <div className="px-3.5 py-2.5 space-y-2 border-b border-zinc-200/80 dark:border-white/[0.07]">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap shrink-0">
+            {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
+          </span>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div
+              role="group"
+              aria-label="Sidebar view mode"
+              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-200/75 dark:bg-white/[0.05] border border-zinc-200/90 dark:border-white/[0.07]"
+            >
+              <button
+                type="button"
+                data-testid="sidebar-mode-preview"
+                aria-pressed={viewMode === 'preview'}
+                onClick={() => onChangeViewMode('preview')}
+                className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  viewMode === 'preview'
+                    ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                data-testid="sidebar-mode-compact"
+                aria-pressed={viewMode === 'compact'}
+                onClick={() => onChangeViewMode('compact')}
+                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  viewMode === 'compact'
+                    ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                    : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                }`}
+              >
+                <LayoutList className="w-3 h-3" />
+                <span>List</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              data-testid="sidebar-grid-overview"
+              aria-label="Open page grid overview"
+              title="All Pages Grid Overview (G)"
+              onClick={onOpenGridOverview}
+              className="p-1.5 rounded-lg bg-zinc-200/70 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.11] text-zinc-600 dark:text-zinc-300 transition-colors shrink-0"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-sky-500" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
             data-testid="sidebar-add-pdf"
@@ -673,10 +956,10 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
             title="Append PDF pages to this notebook"
             disabled={isImportingPdf}
             onClick={() => pdfInputRef.current?.click()}
-            className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-zinc-200/70 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.11] disabled:opacity-50 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-200/70 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.11] disabled:opacity-50 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
           >
             <FileUp className="w-3.5 h-3.5 text-sky-500" />
-            <span>PDF</span>
+            <span>Add PDF</span>
           </button>
           <input
             ref={pdfInputRef}
@@ -693,7 +976,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
           <button
             type="button"
             onClick={onAddBlankPage}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
             <span>Add Page</span>
@@ -701,21 +984,47 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
         </div>
       </div>
 
-      {/* Scrollable Thumbnail List */}
-      <div className="flex-1 overflow-y-auto vellum-scroll p-3 space-y-2.5">
-        {pages.map((page, index) => (
-          <PageThumbnailCard
-            key={page.id}
-            page={page}
-            index={index}
-            totalPages={pages.length}
-            isActive={page.id === activePageId}
-            onSelectPage={onSelectPage}
-            onMovePage={onMovePage}
-            onDuplicatePage={onDuplicatePage}
-            onDeletePage={onDeletePage}
-          />
-        ))}
+      {/* Scrollable Thumbnail or Compact Page List */}
+      <div
+        ref={listScrollRef}
+        className={`flex-1 overflow-y-auto vellum-scroll p-3 ${
+          viewMode === 'compact' ? 'space-y-1.5' : 'space-y-2.5'
+        }`}
+      >
+        {viewMode === 'compact'
+          ? pages.map((page, index) => (
+              <PageCompactRow
+                key={page.id}
+                page={page}
+                index={index}
+                totalPages={pages.length}
+                isActive={page.id === activePageId}
+                onSelectPage={onSelectPage}
+                onRenamePage={onRenamePage}
+                onMovePage={onMovePage}
+                onDuplicatePage={onDuplicatePage}
+                onDeletePage={onDeletePage}
+              />
+            ))
+          : pages.map((page, index) => (
+              <PageThumbnailCard
+                key={page.id}
+                page={page}
+                index={index}
+                totalPages={pages.length}
+                isActive={page.id === activePageId}
+                isVisible={
+                  typeof IntersectionObserver === 'undefined' ||
+                  visiblePageIds.has(page.id) ||
+                  (visiblePageIds.size === 0 && index < 6)
+                }
+                onSelectPage={onSelectPage}
+                onRenamePage={onRenamePage}
+                onMovePage={onMovePage}
+                onDuplicatePage={onDuplicatePage}
+                onDeletePage={onDeletePage}
+              />
+            ))}
       </div>
     </aside>
   );

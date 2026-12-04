@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canAppendIncrementalStroke,
+  drawLiveStrokeOnCanvas,
   eraseStrokesByStroke,
   eraseStrokesPrecision,
   generateStrokeOutline,
@@ -309,4 +310,32 @@ test('canAppendIncrementalStroke detects single-stroke append vs mutation/erase/
   assert.equal(canAppendIncrementalStroke([s1, s2], [s1, s2]), false);
   assert.equal(canAppendIncrementalStroke([s1, s2], [s1]), false);
   assert.equal(canAppendIncrementalStroke([s1, s2], [{ ...s1 }, s2, s3]), false);
+});
+
+test('drawLiveStrokeOnCanvas traces quadratic outline directly and returns dirty bounds', () => {
+  const ops: string[] = [];
+  const mockCtx = {
+    globalAlpha: 1,
+    fillStyle: '',
+    beginPath: () => ops.push('beginPath'),
+    moveTo: () => ops.push('moveTo'),
+    quadraticCurveTo: () => ops.push('quadraticCurveTo'),
+    closePath: () => ops.push('closePath'),
+    fill: () => ops.push('fill'),
+  } as unknown as CanvasRenderingContext2D;
+
+  const pts: StrokePoint[] = [
+    { x: 20, y: 30, pressure: 0.5, t: 0 },
+    { x: 45, y: 40, pressure: 0.7, t: 8 },
+    { x: 75, y: 35, pressure: 0.6, t: 16 },
+  ];
+  const bounds = drawLiveStrokeOnCanvas(mockCtx, pts, 'fountain', 1.2, '#22d3ee', 0.9);
+  assert.ok(bounds !== null);
+  assert.ok(bounds.x < 20 && bounds.width > 55);
+  assert.ok(bounds.y < 30 && bounds.height > 10);
+  assert.equal(ops[0], 'beginPath');
+  assert.equal(ops[1], 'moveTo');
+  assert.ok(ops.includes('quadraticCurveTo'));
+  assert.equal(ops[ops.length - 1], 'fill');
+  assert.equal(mockCtx.globalAlpha, 1);
 });

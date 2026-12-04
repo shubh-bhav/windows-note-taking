@@ -15,6 +15,7 @@ import {
 import { CanvasContextMenu, ContextMenuState, QuickPasteDialog } from './components/CanvasContextMenu';
 import { NotebookDrawer } from './components/NotebookDrawer';
 import { PageCanvas } from './components/PageCanvas';
+import { PageGridOverviewModal } from './components/PageGridOverviewModal';
 import { PageSidebar } from './components/PageSidebar';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { ShortcutsModal } from './components/ShortcutsModal';
@@ -57,6 +58,10 @@ import {
   saveNotebook,
   setMeta,
 } from './utils/storage';
+import {
+  SidebarViewMode,
+  setThumbnailQueuePaused,
+} from './utils/thumbnailCache';
 import { createBlankNotebook, createWelcomeNotebook } from './utils/welcomeNotebook';
 
 function downloadBlob(blob: Blob, filename: string) {
@@ -117,6 +122,8 @@ export default function App() {
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
+  const [sidebarViewMode, setSidebarViewMode] = useState<SidebarViewMode>('preview');
+  const [gridOverviewOpen, setGridOverviewOpen] = useState<boolean>(false);
   const [storageStatus, setStorageStatus] = useState<StorageLocationStatus>({
     backend: 'browser-default',
     canPickFolder: false,
@@ -198,6 +205,7 @@ export default function App() {
         }
 
         const lastActiveId = await getMeta<string>('activeNotebookId');
+        const savedViewMode = await getMeta<SidebarViewMode>('sidebarViewMode');
         const initialNb = all.find((n) => n.id === lastActiveId) ?? all[0];
         const status = await getStorageLocationStatus();
 
@@ -205,6 +213,9 @@ export default function App() {
         setNotebooks(all);
         setActiveNotebookId(initialNb.id);
         setActivePageId(initialNb.pages[0]?.id ?? '');
+        if (savedViewMode === 'preview' || savedViewMode === 'compact') {
+          setSidebarViewMode(savedViewMode);
+        }
         setStorageStatus(status);
         setIsLoaded(true);
       } catch {
@@ -229,22 +240,92 @@ export default function App() {
   const activeNotebookRef = useRef<Notebook | undefined>(activeNotebook);
   activeNotebookRef.current = activeNotebook;
 
+  const activePageIdRef = useRef<string>(activePageId);
+  activePageIdRef.current = activePageId;
+  const applyTemplateGloballyRef = useRef<boolean>(applyTemplateGlobally);
+  applyTemplateGloballyRef.current = applyTemplateGlobally;
+
   const dirtyNotebookRef = useRef<Notebook | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const idleSaveHandleRef = useRef<number | null>(null);
+  const isUserDrawingRef = useRef<boolean>(false);
+  const fastSaveRequestedRef = useRef<boolean>(false);
   const lastSavedStampRef = useRef<string>('');
+  const [nearPageIds, setNearPageIds] = useState<Set<string>>(() => new Set());
 
-  const flushPendingSave = useCallback(() => {
+  const cancelPendingSaveTimers = useCallback(() => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    if (idleSaveHandleRef.current !== null) {
+      if (typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleSaveHandleRef.current);
+      } else {
+        window.clearTimeout(idleSaveHandleRef.current);
+      }
+      idleSaveHandleRef.current = null;
+    }
+  }, []);
+
+  const flushPendingSave = useCallback(() => {
+    cancelPendingSaveTimers();
     const pending = dirtyNotebookRef.current;
     if (pending) {
       dirtyNotebookRef.current = null;
+      fastSaveRequestedRef.current = false;
       lastSavedStampRef.current = `${pending.id}:${pending.updatedAt}`;
       saveNotebook(pending).catch(() => {});
     }
-  }, []);
+  }, [cancelPendingSaveTimers]);
+
+  const scheduleAutoSave = useCallback(() => {
+    cancelPendingSaveTimers();
+    if (!dirtyNotebookRef.current || isUserDrawingRef.current) return;
+    const delayMs = fastSaveRequestedRef.current ? 120 : 2500;
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      if (isUserDrawingRef.current) return;
+      const runPersist = () => {
+        idleSaveHandleRef.current = null;
+        if (isUserDrawingRef.current) return;
+        const toSave = dirtyNotebookRef.current;
+        if (toSave) {
+          dirtyNotebookRef.current = null;
+          fastSaveRequestedRef.current = false;
+          lastSavedStampRef.current = `${toSave.id}:${toSave.updatedAt}`;
+          saveNotebook(toSave).catch(() => {});
+        }
+      };
+      if (delayMs <= 200 || typeof window.requestIdleCallback !== 'function') {
+        runPersist();
+      } else {
+        idleSaveHandleRef.current = window.requestIdleCallback(runPersist, { timeout: 1500 });
+      }
+    }, delayMs);
+  }, [cancelPendingSaveTimers]);
+
+  const thumbnailContextActiveRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    const hasVisibleThumbSurface =
+      gridOverviewOpen || (sidebarOpen && sidebarViewMode === 'preview');
+    thumbnailContextActiveRef.current = hasVisibleThumbSurface;
+    setThumbnailQueuePaused(isUserDrawingRef.current || !hasVisibleThumbSurface);
+  }, [gridOverviewOpen, sidebarOpen, sidebarViewMode]);
+
+  const handleDrawingStateChange = useCallback(
+    (drawing: boolean) => {
+      isUserDrawingRef.current = drawing;
+      setThumbnailQueuePaused(drawing || !thumbnailContextActiveRef.current);
+      if (drawing) {
+        cancelPendingSaveTimers();
+      } else if (dirtyNotebookRef.current) {
+        scheduleAutoSave();
+      }
+    },
+    [cancelPendingSaveTimers, scheduleAutoSave]
+  );
 
   // Persist active notebook ID
   useEffect(() => {
@@ -253,7 +334,7 @@ export default function App() {
     }
   }, [activeNotebookId]);
 
-  // Auto-save active notebook changes (debounced 900ms so pauses between words never stall pen capture)
+  // Auto-save active notebook changes after 2.5s idle & outside active strokes so multi-page serialization never stalls pen capture
   useEffect(() => {
     if (!isLoaded || !activeNotebook) return;
     const stamp = `${activeNotebook.id}:${activeNotebook.updatedAt}`;
@@ -264,19 +345,52 @@ export default function App() {
     if (lastSavedStampRef.current === stamp) return;
 
     dirtyNotebookRef.current = activeNotebook;
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = window.setTimeout(() => {
-      saveTimerRef.current = null;
-      const toSave = dirtyNotebookRef.current;
-      if (toSave) {
-        dirtyNotebookRef.current = null;
-        lastSavedStampRef.current = `${toSave.id}:${toSave.updatedAt}`;
-        saveNotebook(toSave).catch(() => {});
+    scheduleAutoSave();
+  }, [activeNotebook, isLoaded, scheduleAutoSave]);
+
+  // Virtualize off-screen pages (>900px away) to release GPU canvas memory on multi-page notebooks
+  const pagesOrderKey = activeNotebook?.pages.map((p) => p.id).join('|') ?? '';
+  useEffect(() => {
+    const root = viewportRef.current;
+    if (!isLoaded || !root || !activeNotebook) return;
+    setNearPageIds(new Set());
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setNearPageIds((prev) => {
+          let changed = false;
+          const next = new Set(prev);
+          for (const entry of entries) {
+            const pid = (entry.target as HTMLElement).dataset.pageId;
+            if (!pid) continue;
+            if (entry.isIntersecting) {
+              if (!next.has(pid)) {
+                next.add(pid);
+                changed = true;
+              }
+            } else if (next.has(pid)) {
+              next.delete(pid);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      {
+        root,
+        rootMargin: '350px 0px',
+        threshold: 0,
       }
-    }, 900);
-  }, [activeNotebook, isLoaded]);
+    );
+
+    const pageEls = root.querySelectorAll<HTMLElement>('[data-page-wrapper]');
+    pageEls.forEach((el) => observer.observe(el));
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [isLoaded, activeNotebook?.id, pagesOrderKey]);
 
   // Flush any pending notebook edits immediately when hiding window or closing app
   useEffect(() => {
@@ -286,11 +400,16 @@ export default function App() {
     const onBeforeUnload = () => {
       flushPendingSave();
     };
+    const onPageHide = () => {
+      flushPendingSave();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
       flushPendingSave();
     };
   }, [flushPendingSave]);
@@ -526,6 +645,10 @@ export default function App() {
 
       if (!mod && !e.altKey) {
         if (e.key === 'Escape') {
+          if (gridOverviewOpen) {
+            setGridOverviewOpen(false);
+            return;
+          }
           if (showShortcuts) {
             setShowShortcuts(false);
             return;
@@ -556,6 +679,7 @@ export default function App() {
         else if (k === 'l') handleSelectTool('lasso');
         else if (k === 'v') handleSelectTool('pan');
         else if (k === 'f') handleToggleFullscreen();
+        else if (k === 'g') setGridOverviewOpen((g) => !g);
         else if (e.key === 'Delete' || e.key === 'Backspace') {
           handleDeleteSelection();
         }
@@ -581,6 +705,7 @@ export default function App() {
     handleDeleteSelection,
     pendingPdfFile,
     showShortcuts,
+    gridOverviewOpen,
     contextMenu,
     quickPasteTarget,
     activeNotebook,
@@ -1472,136 +1597,167 @@ export default function App() {
     [mutateActiveNotebook]
   );
 
-  // Page operations
-  const handleSelectPageFromSidebar = (pageId: string) => {
+  // Page operations (memoized so PageSidebar skips redundant re-renders)
+  const handleSelectPageFromSidebar = useCallback((pageId: string) => {
     setActivePageId(pageId);
     const el = pageRefs.current[pageId];
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-  };
+  }, []);
 
-  const handleAddBlankPage = () => {
-    if (!activeNotebook) return;
-    const refPage = activeNotebook.pages.find((p) => p.id === activePageId) ?? activeNotebook.pages[0];
+  const handleAddBlankPage = useCallback(() => {
+    const nb = activeNotebookRef.current;
+    if (!nb) return;
+    const curPageId = activePageIdRef.current;
+    const refPage = nb.pages.find((p) => p.id === curPageId) ?? nb.pages[0];
     const width =
       refPage && !refPage.pdfRef
         ? refPage.width
-        : activeNotebook.defaultPageWidth ?? STANDARD_PAGE_WIDTH;
+        : nb.defaultPageWidth ?? STANDARD_PAGE_WIDTH;
     const height =
       refPage && !refPage.pdfRef
         ? refPage.height
-        : activeNotebook.defaultPageHeight ?? STANDARD_PAGE_HEIGHT;
+        : nb.defaultPageHeight ?? STANDARD_PAGE_HEIGHT;
     const newPage: NotePage = {
       id: `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       width,
       height,
-      template: refPage?.template ?? activeNotebook.defaultTemplate,
-      theme: refPage?.theme ?? activeNotebook.defaultTheme,
-      customBgColor: refPage?.customBgColor ?? activeNotebook.defaultCustomBgColor,
+      template: refPage?.template ?? nb.defaultTemplate,
+      theme: refPage?.theme ?? nb.defaultTheme,
+      customBgColor: refPage?.customBgColor ?? nb.defaultCustomBgColor,
       strokes: [],
       images: [],
     };
-    mutateActiveNotebook((nb) => ({
-      ...nb,
-      pages: [...nb.pages, newPage],
+    mutateActiveNotebook((cur) => ({
+      ...cur,
+      pages: [...cur.pages, newPage],
     }));
     setActivePageId(newPage.id);
     window.setTimeout(() => {
       pageRefs.current[newPage.id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
-  };
+  }, [mutateActiveNotebook]);
 
-  const handleDuplicatePage = (pageId: string) => {
-    const newId = `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    mutateActiveNotebook((nb) => {
+  const handleDuplicatePage = useCallback(
+    (pageId: string) => {
+      const newId = `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      mutateActiveNotebook((nb) => {
+        const idx = nb.pages.findIndex((p) => p.id === pageId);
+        if (idx === -1) return nb;
+        const orig = nb.pages[idx];
+        const copy: NotePage = {
+          ...orig,
+          id: newId,
+          strokes: orig.strokes.map((s) => ({
+            ...s,
+            id: `${s.id}-c-${Math.random().toString(36).slice(2, 5)}`,
+          })),
+          images: orig.images.map((im) => ({
+            ...im,
+            id: `${im.id}-c-${Math.random().toString(36).slice(2, 5)}`,
+          })),
+          texts: (orig.texts ?? []).map((tx) => ({
+            ...tx,
+            id: `${tx.id}-c-${Math.random().toString(36).slice(2, 5)}`,
+          })),
+        };
+        const pages = [...nb.pages];
+        pages.splice(idx + 1, 0, copy);
+        return { ...nb, pages };
+      });
+      setActivePageId(newId);
+    },
+    [mutateActiveNotebook]
+  );
+
+  const handleDeletePage = useCallback(
+    (pageId: string) => {
+      const nb = activeNotebookRef.current;
+      if (!nb || nb.pages.length <= 1) return;
       const idx = nb.pages.findIndex((p) => p.id === pageId);
-      if (idx === -1) return nb;
-      const orig = nb.pages[idx];
-      const copy: NotePage = {
-        ...orig,
-        id: newId,
-        strokes: orig.strokes.map((s) => ({ ...s, id: `${s.id}-c-${Math.random().toString(36).slice(2, 5)}` })),
-        images: orig.images.map((im) => ({ ...im, id: `${im.id}-c-${Math.random().toString(36).slice(2, 5)}` })),
-        texts: (orig.texts ?? []).map((tx) => ({
-          ...tx,
-          id: `${tx.id}-c-${Math.random().toString(36).slice(2, 5)}`,
-        })),
-      };
-      const pages = [...nb.pages];
-      pages.splice(idx + 1, 0, copy);
-      return { ...nb, pages };
-    });
-    setActivePageId(newId);
-  };
+      const nextFallback = nb.pages[idx === 0 ? 1 : idx - 1]?.id ?? '';
+      mutateActiveNotebook((cur) => ({
+        ...cur,
+        pages: cur.pages.filter((p) => p.id !== pageId),
+      }));
+      if (activePageIdRef.current === pageId) setActivePageId(nextFallback);
+    },
+    [mutateActiveNotebook]
+  );
 
-  const handleDeletePage = (pageId: string) => {
-    if (!activeNotebook || activeNotebook.pages.length <= 1) return;
-    const idx = activeNotebook.pages.findIndex((p) => p.id === pageId);
-    const nextFallback = activeNotebook.pages[idx === 0 ? 1 : idx - 1]?.id ?? '';
-    mutateActiveNotebook((nb) => ({
-      ...nb,
-      pages: nb.pages.filter((p) => p.id !== pageId),
-    }));
-    if (activePageId === pageId) setActivePageId(nextFallback);
-  };
+  const handleMovePage = useCallback(
+    (pageId: string, dir: 'up' | 'down') => {
+      mutateActiveNotebook((nb) => {
+        const idx = nb.pages.findIndex((p) => p.id === pageId);
+        if (idx === -1) return nb;
+        const swap = dir === 'up' ? idx - 1 : idx + 1;
+        if (swap < 0 || swap >= nb.pages.length) return nb;
+        const pages = [...nb.pages];
+        [pages[idx], pages[swap]] = [pages[swap], pages[idx]];
+        return { ...nb, pages };
+      });
+    },
+    [mutateActiveNotebook]
+  );
 
-  const handleMovePage = (pageId: string, dir: 'up' | 'down') => {
-    mutateActiveNotebook((nb) => {
-      const idx = nb.pages.findIndex((p) => p.id === pageId);
-      if (idx === -1) return nb;
-      const swap = dir === 'up' ? idx - 1 : idx + 1;
-      if (swap < 0 || swap >= nb.pages.length) return nb;
-      const pages = [...nb.pages];
-      [pages[idx], pages[swap]] = [pages[swap], pages[idx]];
-      return { ...nb, pages };
-    });
-  };
+  const handleChangeTemplate = useCallback(
+    (template: PageTemplate) => {
+      const global = applyTemplateGloballyRef.current;
+      const curPageId = activePageIdRef.current;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        defaultTemplate: global ? template : nb.defaultTemplate,
+        pages: nb.pages.map((p) =>
+          global || p.id === curPageId ? { ...p, template } : p
+        ),
+      }));
+    },
+    [mutateActiveNotebook]
+  );
 
-  const handleChangeTemplate = (template: PageTemplate) => {
-    mutateActiveNotebook((nb) => ({
-      ...nb,
-      defaultTemplate: applyTemplateGlobally ? template : nb.defaultTemplate,
-      pages: nb.pages.map((p) =>
-        applyTemplateGlobally || p.id === activePageId ? { ...p, template } : p
-      ),
-    }));
-  };
+  const handleChangeTheme = useCallback(
+    (theme: PageTheme, customColor?: string) => {
+      const global = applyTemplateGloballyRef.current;
+      const curPageId = activePageIdRef.current;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        defaultTheme: global ? theme : nb.defaultTheme,
+        defaultCustomBgColor:
+          global && theme === 'custom' && customColor ? customColor : nb.defaultCustomBgColor,
+        pages: nb.pages.map((p) =>
+          global || p.id === curPageId
+            ? {
+                ...p,
+                theme,
+                customBgColor:
+                  theme === 'custom'
+                    ? customColor ?? p.customBgColor ?? '#1b2434'
+                    : p.customBgColor,
+              }
+            : p
+        ),
+      }));
+    },
+    [mutateActiveNotebook]
+  );
 
-  const handleChangeTheme = (theme: PageTheme, customColor?: string) => {
-    mutateActiveNotebook((nb) => ({
-      ...nb,
-      defaultTheme: applyTemplateGlobally ? theme : nb.defaultTheme,
-      defaultCustomBgColor:
-        applyTemplateGlobally && theme === 'custom' && customColor
-          ? customColor
-          : nb.defaultCustomBgColor,
-      pages: nb.pages.map((p) =>
-        applyTemplateGlobally || p.id === activePageId
-          ? {
-              ...p,
-              theme,
-              customBgColor:
-                theme === 'custom' ? customColor ?? p.customBgColor ?? '#1b2434' : p.customBgColor,
-            }
-          : p
-      ),
-    }));
-  };
-
-  const handleChangePageSize = (width: number, height: number) => {
-    mutateActiveNotebook((nb) => ({
-      ...nb,
-      defaultPageWidth: applyTemplateGlobally ? width : nb.defaultPageWidth,
-      defaultPageHeight: applyTemplateGlobally ? height : nb.defaultPageHeight,
-      pages: nb.pages.map((p) => {
-        if (p.pdfRef) return p;
-        return applyTemplateGlobally || p.id === activePageId
-          ? { ...p, width, height }
-          : p;
-      }),
-    }));
-  };
+  const handleChangePageSize = useCallback(
+    (width: number, height: number) => {
+      const global = applyTemplateGloballyRef.current;
+      const curPageId = activePageIdRef.current;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        defaultPageWidth: global ? width : nb.defaultPageWidth,
+        defaultPageHeight: global ? height : nb.defaultPageHeight,
+        pages: nb.pages.map((p) => {
+          if (p.pdfRef) return p;
+          return global || p.id === curPageId ? { ...p, width, height } : p;
+        }),
+      }));
+    },
+    [mutateActiveNotebook]
+  );
 
   // Notebook library, PDF import/export, .note backup
   const handleCreateNotebook = async (
@@ -1723,18 +1879,24 @@ export default function App() {
     }
   };
 
-  const handleExportPdf = async (pageIds?: string[]) => {
-    if (!activeNotebook) return;
+  const handleExportPdf = useCallback(async (pageIds?: string[]) => {
+    const nb = activeNotebookRef.current;
+    if (!nb) return;
+    flushPendingSave();
     setIsExportingPdf(true);
     try {
-      const bytes = await exportNotebookToPdf(activeNotebook, pageIds);
+      const bytes = await exportNotebookToPdf(nb, pageIds);
       const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-      const safeName = (activeNotebook.title || 'vellum-note').replace(/[^a-z0-9-_]+/gi, '_');
+      const safeName = (nb.title || 'vellum-note').replace(/[^a-z0-9-_]+/gi, '_');
       downloadBlob(blob, `${safeName}.pdf`);
     } finally {
       setIsExportingPdf(false);
     }
-  };
+  }, [flushPendingSave]);
+
+  const handleExportCurrentPdf = useCallback(() => {
+    void handleExportPdf();
+  }, [handleExportPdf]);
 
   const handleExportNoteBackup = async () => {
     if (!activeNotebook) return;
@@ -1832,6 +1994,59 @@ export default function App() {
     if (files[0]) setPendingPdfFile(files[0]);
   }, []);
 
+  const handleRenameNotebook = useCallback(
+    (title: string) => mutateActiveNotebook((nb) => ({ ...nb, title }), false),
+    [mutateActiveNotebook]
+  );
+  const handleToggleSidebar = useCallback(() => setSidebarOpen((o) => !o), []);
+  const handleToggleGridOverview = useCallback(() => setGridOverviewOpen((g) => !g), []);
+  const handleCloseGridOverview = useCallback(() => setGridOverviewOpen(false), []);
+  const handleChangeSidebarViewMode = useCallback((mode: SidebarViewMode) => {
+    setSidebarViewMode(mode);
+    setMeta('sidebarViewMode', mode).catch(() => {});
+  }, []);
+  const handleRenamePage = useCallback(
+    (pageId: string, label: string) => {
+      const normalized = label.trim() || undefined;
+      fastSaveRequestedRef.current = true;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        pages: nb.pages.map((p) => (p.id === pageId ? { ...p, label: normalized } : p)),
+      }));
+    },
+    [mutateActiveNotebook]
+  );
+  const handleOpenDrawer = useCallback(() => setDrawerOpen(true), []);
+  const handleToggleUiDark = useCallback(() => setUiDark((d) => !d), []);
+  const handleToggleShortcuts = useCallback(() => setShowShortcuts((s) => !s), []);
+  const handleZoomIn = useCallback(
+    () => setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.25, 4)),
+    []
+  );
+  const handleZoomOut = useCallback(
+    () => setZoom((z) => clamp(Number((z - 0.15).toFixed(2)), 0.25, 4)),
+    []
+  );
+  const handleResetZoom = useCallback(() => setZoom(1), []);
+  const handleToggleShapeSnap = useCallback(() => setShapeSnapEnabled((s) => !s), []);
+  const handleToggleEraserHighlighterOnly = useCallback(
+    () => setEraserHighlighterOnly((h) => !h),
+    []
+  );
+  const handleInsertImageFromToolbar = useCallback(
+    (file: File) => {
+      const pid = activePageIdRef.current || activeNotebookRef.current?.pages[0]?.id;
+      if (pid) insertImageFileToPage(pid, file);
+    },
+    [insertImageFileToPage]
+  );
+  const handleSelectPdfFromToolbar = useCallback((file: File) => setPendingPdfFile(file), []);
+  const handleFinishImageEditing = useCallback(() => {
+    setSelectedImageId(null);
+    setActiveTool('fountain');
+  }, []);
+  const pwaButtonNode = useMemo(() => <PWAInstallButton />, []);
+
   const handleViewportDragOver = (e: React.DragEvent<HTMLElement>) => {
     if (e.dataTransfer.types.includes('Files')) {
       e.preventDefault();
@@ -1880,24 +2095,26 @@ export default function App() {
     >
       <TopToolbar
         notebookTitle={activeNotebook.title}
-        onRenameNotebook={(title) => mutateActiveNotebook((nb) => ({ ...nb, title }), false)}
+        onRenameNotebook={handleRenameNotebook}
         pageNumber={activePageIdx + 1}
         pageCount={activeNotebook.pages.length}
         sidebarOpen={sidebarOpen}
-        onToggleSidebar={() => setSidebarOpen((o) => !o)}
-        onOpenDrawer={() => setDrawerOpen(true)}
+        onToggleSidebar={handleToggleSidebar}
+        gridOverviewOpen={gridOverviewOpen}
+        onToggleGridOverview={handleToggleGridOverview}
+        onOpenDrawer={handleOpenDrawer}
         uiDark={uiDark}
-        onToggleUiDark={() => setUiDark((d) => !d)}
+        onToggleUiDark={handleToggleUiDark}
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
         showShortcuts={showShortcuts}
-        onToggleShortcuts={() => setShowShortcuts((s) => !s)}
+        onToggleShortcuts={handleToggleShortcuts}
         zoom={zoom}
-        onZoomIn={() => setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.25, 4))}
-        onZoomOut={() => setZoom((z) => clamp(Number((z - 0.15).toFixed(2)), 0.25, 4))}
-        onResetZoom={() => setZoom(1)}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onResetZoom={handleResetZoom}
         onFitWidth={handleFitWidth}
-        onExportPdf={() => handleExportPdf()}
+        onExportPdf={handleExportCurrentPdf}
         isExportingPdf={isExportingPdf}
         activeTool={activeTool}
         onSelectTool={handleSelectTool}
@@ -1908,31 +2125,28 @@ export default function App() {
         penOpacity={penOpacity}
         onChangeOpacity={setPenOpacity}
         shapeSnapEnabled={shapeSnapEnabled}
-        onToggleShapeSnap={() => setShapeSnapEnabled((s) => !s)}
+        onToggleShapeSnap={handleToggleShapeSnap}
         eraserMode={eraserMode}
         onChangeEraserMode={setEraserMode}
         eraserSizePx={eraserSizePx}
         onChangeEraserSizePx={setEraserSizePx}
         eraserHighlighterOnly={eraserHighlighterOnly}
-        onToggleEraserHighlighterOnly={() => setEraserHighlighterOnly((h) => !h)}
+        onToggleEraserHighlighterOnly={handleToggleEraserHighlighterOnly}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
         onUndo={handleUndo}
         onRedo={handleRedo}
-        onInsertImageFile={(file) => insertImageFileToPage(activePageId || activeNotebook.pages[0].id, file)}
-        onSelectPdfFile={(file) => setPendingPdfFile(file)}
+        onInsertImageFile={handleInsertImageFromToolbar}
+        onSelectPdfFile={handleSelectPdfFromToolbar}
         isImportingPdf={isImportingPdf}
         selectedImageId={selectedImageId}
-        onFinishImageEditing={() => {
-          setSelectedImageId(null);
-          setActiveTool('fountain');
-        }}
+        onFinishImageEditing={handleFinishImageEditing}
         onDeleteSelectedImage={handleDeleteSelection}
         selection={selection}
         onRecolorSelection={handleRecolorSelection}
         onDuplicateSelection={handleDuplicateSelection}
         onDeleteSelection={handleDeleteSelection}
-        pwaButton={<PWAInstallButton />}
+        pwaButton={pwaButtonNode}
       />
 
       {/* Main Workspace Area: Collapsible Left Sidebar + Multi-Page Canvas Viewport */}
@@ -1943,6 +2157,10 @@ export default function App() {
           activePageId={activePageId}
           applyGlobally={applyTemplateGlobally}
           isImportingPdf={isImportingPdf}
+          viewMode={sidebarViewMode}
+          onChangeViewMode={handleChangeSidebarViewMode}
+          onOpenGridOverview={handleToggleGridOverview}
+          onRenamePage={handleRenamePage}
           onToggleApplyGlobally={setApplyTemplateGlobally}
           onSelectPage={handleSelectPageFromSidebar}
           onAddBlankPage={handleAddBlankPage}
@@ -1970,6 +2188,8 @@ export default function App() {
           {activeNotebook.pages.map((page, idx) => (
             <div
               key={page.id}
+              data-page-wrapper=""
+              data-page-id={page.id}
               ref={(el) => {
                 pageRefs.current[page.id] = el;
               }}
@@ -1979,6 +2199,12 @@ export default function App() {
                 page={page}
                 pageNumber={idx + 1}
                 isActivePage={page.id === activePageId}
+                isNearViewport={
+                  typeof IntersectionObserver === 'undefined' ||
+                  nearPageIds.has(page.id) ||
+                  page.id === activePageId ||
+                  (nearPageIds.size === 0 && idx < 2)
+                }
                 zoom={zoom}
                 activeTool={activeTool}
                 penColor={penColor}
@@ -1994,6 +2220,7 @@ export default function App() {
                 editingTextId={editingTextId}
                 selection={selection}
                 onActivatePage={setActivePageId}
+                onDrawingStateChange={handleDrawingStateChange}
                 onCommitStroke={handleCommitStroke}
                 onEraseAt={handleEraseAt}
                 onEndEraseBatch={handleEndEraseBatch}
@@ -2269,6 +2496,20 @@ export default function App() {
           if (!quickPasteTarget) return;
           insertImageFileToPage(quickPasteTarget.pageId, file, quickPasteTarget.x, quickPasteTarget.y);
         }}
+      />
+
+      <PageGridOverviewModal
+        isOpen={gridOverviewOpen}
+        notebookTitle={activeNotebook.title}
+        pages={activeNotebook.pages}
+        activePageId={activePageId}
+        onClose={handleCloseGridOverview}
+        onSelectPage={handleSelectPageFromSidebar}
+        onRenamePage={handleRenamePage}
+        onAddBlankPage={handleAddBlankPage}
+        onDuplicatePage={handleDuplicatePage}
+        onDeletePage={handleDeletePage}
+        onMovePage={handleMovePage}
       />
 
       <ShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />

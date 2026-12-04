@@ -45,8 +45,11 @@ const STORE_PDF_ASSETS = 'pdfAssets';
 const STORE_META = 'meta';
 const META_BROWSER_FOLDER_HANDLE = 'browserFolderHandle';
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -60,9 +63,20 @@ function openDatabase(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_META, { keyPath: 'key' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
   });
+  return dbPromise;
 }
 
 function txPromise<T>(req: IDBRequest<T>): Promise<T> {
@@ -78,7 +92,6 @@ async function idbGetMeta<T>(key: string): Promise<T | undefined> {
   const res = (await txPromise(tx.objectStore(STORE_META).get(key))) as
     | { key: string; value: T }
     | undefined;
-  db.close();
   return res?.value;
 }
 
@@ -86,21 +99,18 @@ async function idbSetMeta<T>(key: string, value: T): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_META, 'readwrite');
   await txPromise(tx.objectStore(STORE_META).put({ key, value }));
-  db.close();
 }
 
 async function idbDeleteMeta(key: string): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_META, 'readwrite');
   await txPromise(tx.objectStore(STORE_META).delete(key));
-  db.close();
 }
 
 async function idbListNotebooks(): Promise<Notebook[]> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_NOTEBOOKS, 'readonly');
   const all = (await txPromise(tx.objectStore(STORE_NOTEBOOKS).getAll())) as Notebook[];
-  db.close();
   return all.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
@@ -108,21 +118,18 @@ async function idbSaveNotebook(notebook: Notebook): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_NOTEBOOKS, 'readwrite');
   await txPromise(tx.objectStore(STORE_NOTEBOOKS).put(notebook));
-  db.close();
 }
 
 async function idbDeleteNotebookById(id: string): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_NOTEBOOKS, 'readwrite');
   await txPromise(tx.objectStore(STORE_NOTEBOOKS).delete(id));
-  db.close();
 }
 
 async function idbSavePdfAsset(asset: PdfAssetRecord): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(STORE_PDF_ASSETS, 'readwrite');
   await txPromise(tx.objectStore(STORE_PDF_ASSETS).put(asset));
-  db.close();
 }
 
 async function idbGetPdfAsset(id: string): Promise<PdfAssetRecord | undefined> {
@@ -131,7 +138,6 @@ async function idbGetPdfAsset(id: string): Promise<PdfAssetRecord | undefined> {
   const res = (await txPromise(tx.objectStore(STORE_PDF_ASSETS).get(id))) as
     | PdfAssetRecord
     | undefined;
-  db.close();
   return res;
 }
 
