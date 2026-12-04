@@ -34,6 +34,7 @@ interface PageCanvasProps {
   isActivePage: boolean;
   isNearViewport?: boolean;
   zoom: number;
+  settledZoom?: number;
   activeTool: ToolKind;
   penColor: string;
   penWidthMm: number;
@@ -81,6 +82,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     isActivePage,
     isNearViewport = true,
     zoom,
+    settledZoom,
     activeTool,
     penColor,
     penWidthMm,
@@ -150,10 +152,19 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
 
     const scaledW = Math.round(page.width * zoom);
     const scaledH = Math.round(page.height * zoom);
+    const effectiveSettledZoom = settledZoom ?? zoom;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const canvasScale = Math.min(Math.max(1, zoom * dpr), 2.5, 3072 / Math.max(page.width, page.height));
+    const canvasScale = Math.min(
+      Math.max(1, effectiveSettledZoom * dpr),
+      2.5,
+      3072 / Math.max(page.width, page.height)
+    );
     const pixelW = Math.max(1, Math.round(page.width * canvasScale));
     const pixelH = Math.max(1, Math.round(page.height * canvasScale));
+
+    useEffect(() => {
+      surfaceRectRef.current = null;
+    }, [zoom]);
 
     const isDarkPaper = isDarkPageTheme(page.theme, page.customBgColor);
     const hasHighlighterStrokes = useMemo(
@@ -898,7 +909,11 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           } ${isDragOver ? 'ring-2 ring-emerald-400' : ''}`}
         >
           {/* 1. Background Template & PDF Layer */}
-          <PageBackground page={page} zoom={zoom} />
+          <PageBackground
+            page={page}
+            zoom={effectiveSettledZoom}
+            isNearViewport={isNearViewport}
+          />
 
           {/* 2. Placed Images & Pasted Text Layer */}
           <div

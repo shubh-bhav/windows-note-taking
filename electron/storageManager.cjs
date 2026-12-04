@@ -17,8 +17,10 @@ function resolveConfinedPath(baseDir, subDir, filename) {
   return resolved;
 }
 
+let tmpSeq = 0;
+
 async function atomicWriteFile(filePath, content) {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++tmpSeq}.tmp`;
   await fs.promises.writeFile(tmpPath, content);
   await fs.promises.rename(tmpPath, filePath);
 }
@@ -54,6 +56,19 @@ function createFolderStorage(folderPath) {
   const notebooksDir = path.join(baseDir, 'notebooks');
   const assetsDir = path.join(baseDir, 'pdf-assets');
   const metaPath = path.join(baseDir, 'vellum-meta.json');
+  const writeChains = new Map();
+
+  function enqueueWrite(key, fn) {
+    const prev = writeChains.get(key) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    const tail = next.catch(() => {}).finally(() => {
+      if (writeChains.get(key) === tail) {
+        writeChains.delete(key);
+      }
+    });
+    writeChains.set(key, tail);
+    return next;
+  }
 
   async function ensureDirs() {
     await fs.promises.mkdir(notebooksDir, { recursive: true });
@@ -85,19 +100,23 @@ function createFolderStorage(folderPath) {
       throw new Error('Invalid notebook payload');
     }
     const safeId = sanitizeStorageId(notebook.id);
-    await ensureDirs();
-    const target = resolveConfinedPath(baseDir, 'notebooks', `${safeId}.json`);
-    await atomicWriteFile(target, JSON.stringify(notebook));
+    return enqueueWrite(`nb:${safeId}`, async () => {
+      await ensureDirs();
+      const target = resolveConfinedPath(baseDir, 'notebooks', `${safeId}.json`);
+      await atomicWriteFile(target, JSON.stringify(notebook));
+    });
   }
 
   async function deleteNotebook(id) {
     const safeId = sanitizeStorageId(id);
-    const target = resolveConfinedPath(baseDir, 'notebooks', `${safeId}.json`);
-    try {
-      await fs.promises.unlink(target);
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
-    }
+    return enqueueWrite(`nb:${safeId}`, async () => {
+      const target = resolveConfinedPath(baseDir, 'notebooks', `${safeId}.json`);
+      try {
+        await fs.promises.unlink(target);
+      } catch (err) {
+        if (!err || err.code !== 'ENOENT') throw err;
+      }
+    });
   }
 
   async function savePdfAsset(asset) {
@@ -105,30 +124,32 @@ function createFolderStorage(folderPath) {
       throw new Error('Invalid PDF asset payload');
     }
     const safeId = sanitizeStorageId(asset.id);
-    await ensureDirs();
+    return enqueueWrite(`pdf:${safeId}`, async () => {
+      await ensureDirs();
 
-    let buffer;
-    if (Buffer.isBuffer(asset.data)) {
-      buffer = asset.data;
-    } else if (asset.data instanceof Uint8Array) {
-      buffer = Buffer.from(asset.data.buffer, asset.data.byteOffset, asset.data.byteLength);
-    } else if (asset.data instanceof ArrayBuffer) {
-      buffer = Buffer.from(asset.data);
-    } else if (Array.isArray(asset.data)) {
-      buffer = Buffer.from(asset.data);
-    } else if (typeof asset.base64 === 'string') {
-      buffer = Buffer.from(asset.base64, 'base64');
-    } else {
-      throw new Error('Missing PDF asset binary data');
-    }
+      let buffer;
+      if (Buffer.isBuffer(asset.data)) {
+        buffer = asset.data;
+      } else if (asset.data instanceof Uint8Array) {
+        buffer = Buffer.from(asset.data.buffer, asset.data.byteOffset, asset.data.byteLength);
+      } else if (asset.data instanceof ArrayBuffer) {
+        buffer = Buffer.from(asset.data);
+      } else if (Array.isArray(asset.data)) {
+        buffer = Buffer.from(asset.data);
+      } else if (typeof asset.base64 === 'string') {
+        buffer = Buffer.from(asset.base64, 'base64');
+      } else {
+        throw new Error('Missing PDF asset binary data');
+      }
 
-    const pdfPath = resolveConfinedPath(baseDir, 'pdf-assets', `${safeId}.pdf`);
-    const metaAssetPath = resolveConfinedPath(baseDir, 'pdf-assets', `${safeId}.meta.json`);
-    await atomicWriteFile(pdfPath, buffer);
-    await atomicWriteFile(
-      metaAssetPath,
-      JSON.stringify({ id: safeId, name: typeof asset.name === 'string' ? asset.name : `${safeId}.pdf` }, null, 2)
-    );
+      const pdfPath = resolveConfinedPath(baseDir, 'pdf-assets', `${safeId}.pdf`);
+      const metaAssetPath = resolveConfinedPath(baseDir, 'pdf-assets', `${safeId}.meta.json`);
+      await atomicWriteFile(pdfPath, buffer);
+      await atomicWriteFile(
+        metaAssetPath,
+        JSON.stringify({ id: safeId, name: typeof asset.name === 'string' ? asset.name : `${safeId}.pdf` }, null, 2)
+      );
+    });
   }
 
   async function getPdfAsset(id) {
@@ -194,10 +215,12 @@ function createFolderStorage(folderPath) {
 
   async function setMeta(key, value) {
     if (typeof key !== 'string' || !key) return;
-    await fs.promises.mkdir(baseDir, { recursive: true });
-    const map = await readMetaMap();
-    map[key] = value;
-    await atomicWriteFile(metaPath, JSON.stringify(map, null, 2));
+    return enqueueWrite('__meta__', async () => {
+      await fs.promises.mkdir(baseDir, { recursive: true });
+      const map = await readMetaMap();
+      map[key] = value;
+      await atomicWriteFile(metaPath, JSON.stringify(map, null, 2));
+    });
   }
 
   return {

@@ -98,4 +98,40 @@ describe('Electron folder storage manager', () => {
     assert.throws(() => sanitizeStorageId('sub/dir'));
     assert.throws(() => sanitizeStorageId('..\\win'));
   });
+
+  it('serializes concurrent meta writes and rapid notebook saves without losing keys or failing rename', async () => {
+    const folder = makeTempDir();
+    const store = createFolderStorage(folder);
+
+    await Promise.all([
+      store.setMeta('activeNotebookId', 'nb-1'),
+      store.setMeta('sidebarViewMode', 'compact'),
+      store.setMeta('penPresets', [{ id: 'p1', widthMm: 0.8 }]),
+      store.setMeta('welcomeSeeded', true),
+    ]);
+
+    assert.equal(await store.getMeta('activeNotebookId'), 'nb-1');
+    assert.equal(await store.getMeta('sidebarViewMode'), 'compact');
+    assert.deepEqual(await store.getMeta('penPresets'), [{ id: 'p1', widthMm: 0.8 }]);
+    assert.equal(await store.getMeta('welcomeSeeded'), true);
+
+    await Promise.all(
+      Array.from({ length: 8 }, (_, idx) =>
+        store.saveNotebook({
+          id: 'nb-rapid',
+          title: `Rev ${idx}`,
+          createdAt: 1000,
+          updatedAt: 1000 + idx,
+          defaultTemplate: 'blank',
+          defaultTheme: 'pitch-black',
+          pages: [],
+        })
+      )
+    );
+
+    const listed = await store.listNotebooks();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].updatedAt, 1007);
+    assert.equal(listed[0].title, 'Rev 7');
+  });
 });

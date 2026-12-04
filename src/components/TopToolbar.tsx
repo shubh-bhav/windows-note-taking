@@ -1,6 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   BookOpen,
+  Check,
   Copy,
   Eraser,
   Expand,
@@ -27,6 +29,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { EraserMode, SelectionState, ToolKind } from '../types/notebook';
+import { PenPreset } from '../utils/penPresets';
 
 interface TopToolbarProps {
   notebookTitle: string;
@@ -81,6 +84,10 @@ interface TopToolbarProps {
   onRecolorSelection: (color: string) => void;
   onDuplicateSelection: () => void;
   onDeleteSelection: () => void;
+  penPresets: PenPreset[];
+  activePresetIndex: number;
+  onApplyPenPreset: (index: number) => void;
+  onSavePenPreset: (index: number) => void;
   pwaButton: React.ReactNode;
 }
 
@@ -146,13 +153,31 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
   onRecolorSelection,
   onDuplicateSelection,
   onDeleteSelection,
+  penPresets,
+  activePresetIndex,
+  onApplyPenPreset,
+  onSavePenPreset,
   pwaButton,
 }) => {
+  const [savingPresetSlot, setSavingPresetSlot] = useState(false);
+  const [savedSlotNotice, setSavedSlotNotice] = useState<number | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   const isInkTool =
     activeTool === 'fountain' || activeTool === 'ballpoint' || activeTool === 'highlighter';
+
+  useEffect(() => {
+    if (!isInkTool && savingPresetSlot) {
+      setSavingPresetSlot(false);
+    }
+  }, [isInkTool, savingPresetSlot]);
+
+  useEffect(() => {
+    if (savedSlotNotice === null) return;
+    const id = window.setTimeout(() => setSavedSlotNotice(null), 1300);
+    return () => window.clearTimeout(id);
+  }, [savedSlotNotice]);
 
   const sizePresets =
     activeTool === 'highlighter' ? [3.5, 5.5, 8.0] : [0.6, 1.2, 2.4];
@@ -324,7 +349,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
       </header>
 
       {/* Floating Precision Studio Tool Dock */}
-      <div className="mt-2.5 mx-2.5 px-2 py-1.5 rounded-2xl bg-white dark:bg-[#151922] border border-zinc-200/90 dark:border-white/[0.08] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.45)] flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 max-w-[97vw]">
+      <div className="mt-2.5 mx-1.5 px-1.5 py-1.5 rounded-2xl bg-white dark:bg-[#151922] border border-zinc-200/90 dark:border-white/[0.08] shadow-[0_14px_34px_-12px_rgba(0,0,0,0.45)] flex flex-wrap items-center justify-center gap-1 max-w-[99vw]">
         {/* Segmented Primary Tool Tray */}
         <div className="flex items-center gap-0.5 bg-zinc-100/90 dark:bg-white/[0.04] p-0.5 rounded-xl border border-zinc-200/70 dark:border-white/[0.05]">
           <button
@@ -332,7 +357,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
             aria-label="Fountain Pen (P)"
             title="Fountain Pen (P)"
             onClick={() => onSelectTool('fountain')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
               activeTool === 'fountain'
                 ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 font-semibold shadow-sm'
                 : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06]'
@@ -347,7 +372,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
             aria-label="Ballpoint Pen (B)"
             title="Ballpoint Pen (B)"
             onClick={() => onSelectTool('ballpoint')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
               activeTool === 'ballpoint'
                 ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 font-semibold shadow-sm'
                 : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06]'
@@ -362,7 +387,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
             aria-label="Highlighter (H)"
             title="Highlighter (H)"
             onClick={() => onSelectTool('highlighter')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
               activeTool === 'highlighter'
                 ? 'bg-amber-400 text-slate-950 font-semibold shadow-sm'
                 : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06]'
@@ -377,7 +402,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
             aria-label="Eraser (E)"
             title="Eraser (E)"
             onClick={() => onSelectTool('eraser')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
               activeTool === 'eraser'
                 ? 'bg-rose-500 text-white font-semibold shadow-sm'
                 : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06]'
@@ -392,7 +417,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
             aria-label="Lasso Select (L)"
             title="Lasso Select (L)"
             onClick={() => onSelectTool('lasso')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
               activeTool === 'lasso'
                 ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 font-semibold shadow-sm'
                 : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06]'
@@ -407,7 +432,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
             aria-label="Pan & Image Select (V)"
             title="Pan & Image Select (V / Space)"
             onClick={() => onSelectTool('pan')}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-[10px] text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
               activeTool === 'pan'
                 ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 font-semibold shadow-sm'
                 : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06]'
@@ -418,17 +443,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
         </div>
 
         {/* Insert Media Group */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
             data-testid="toolbar-insert-image"
             aria-label="Insert Image"
             title="Insert Image (PNG, JPG, WebP, or Ctrl+V)"
             onClick={() => imageInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.07] transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.07] transition-colors whitespace-nowrap shrink-0"
           >
             <ImagePlus className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
-            <span className="hidden lg:inline">Image</span>
+            <span className="hidden 2xl:inline">Image</span>
           </button>
           <input
             ref={imageInputRef}
@@ -450,10 +475,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
             title="Add PDF to Current Notebook or Open as New"
             disabled={isImportingPdf}
             onClick={() => pdfInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.07] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center gap-1 px-1.5 py-1 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.07] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <FileUp className="w-3.5 h-3.5 text-sky-500" />
-            <span className="hidden lg:inline">{isImportingPdf ? 'Importing...' : 'PDF'}</span>
+            <span className="hidden 2xl:inline">{isImportingPdf ? 'Importing...' : 'PDF'}</span>
           </button>
           <input
             ref={pdfInputRef}
@@ -495,11 +520,106 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
           </button>
         </div>
 
+        {/* Favorite Pen Presets (1-tap tool + color + nib switching) */}
+        <div className="hidden sm:block h-4 w-px bg-zinc-200 dark:bg-white/[0.09]" />
+        <div
+          role="group"
+          aria-label="Favorite pen presets"
+          className="flex items-center gap-1 shrink-0"
+        >
+          <div className="flex items-center gap-0.5 bg-zinc-100 dark:bg-white/[0.05] rounded-xl p-0.5 border border-zinc-200/80 dark:border-white/[0.07]">
+            {penPresets.map((preset, idx) => {
+              const isSelected = activePresetIndex === idx;
+              const isSavedJustNow = savedSlotNotice === idx;
+              const ToolIcon =
+                preset.tool === 'highlighter'
+                  ? Highlighter
+                  : preset.tool === 'ballpoint'
+                    ? Pencil
+                    : PenTool;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-testid={`pen-preset-${idx}`}
+                  aria-pressed={isSelected}
+                  aria-label={
+                    savingPresetSlot
+                      ? `Save current pen to slot ${idx + 1}`
+                      : `Apply favorite preset ${idx + 1}: ${preset.label}`
+                  }
+                  title={
+                    savingPresetSlot
+                      ? `Click to overwrite slot ${idx + 1} with current pen`
+                      : `${preset.label} · Click to apply (right-click to overwrite)`
+                  }
+                  onClick={() => {
+                    if (savingPresetSlot && isInkTool) {
+                      onSavePenPreset(idx);
+                      setSavingPresetSlot(false);
+                      setSavedSlotNotice(idx);
+                    } else {
+                      onApplyPenPreset(idx);
+                    }
+                  }}
+                  onContextMenu={(e) => {
+                    if (!isInkTool) return;
+                    e.preventDefault();
+                    onSavePenPreset(idx);
+                    setSavingPresetSlot(false);
+                    setSavedSlotNotice(idx);
+                  }}
+                  className={`h-6.5 px-1.5 rounded-[8px] flex items-center gap-1 font-mono text-[11px] tabular-nums transition-colors whitespace-nowrap shrink-0 ${
+                    savingPresetSlot
+                      ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300 ring-1 ring-sky-500/60 hover:bg-sky-500/20'
+                      : isSelected
+                        ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white ring-1 ring-sky-500/75 shadow-sm font-semibold'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {isSavedJustNow ? (
+                    <Check className="w-3 h-3 text-emerald-500 shrink-0" />
+                  ) : (
+                    <span
+                      className="w-2 h-2 rounded-full border border-black/15 dark:border-white/25 shrink-0"
+                      style={{ backgroundColor: preset.color }}
+                    />
+                  )}
+                  <ToolIcon className="w-3 h-3 opacity-80 shrink-0" />
+                  <span>{preset.widthMm.toFixed(1)}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {isInkTool && (
+            <button
+              type="button"
+              data-testid="pen-preset-save-toggle"
+              aria-pressed={savingPresetSlot}
+              aria-label="Save current pen to a preset slot"
+              title={
+                savingPresetSlot
+                  ? 'Cancel preset save'
+                  : 'Save current pen color & width to a preset slot'
+              }
+              onClick={() => setSavingPresetSlot((s) => !s)}
+              className={`p-1.5 rounded-lg transition-colors shrink-0 ${
+                savingPresetSlot
+                  ? 'bg-sky-500 text-slate-950 shadow-sm'
+                  : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/[0.07]'
+              }`}
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
         {/* Contextual Properties: Ink Tools */}
         {isInkTool && (
           <>
             <div className="hidden sm:block h-4 w-px bg-zinc-200 dark:bg-white/[0.09]" />
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               {QUICK_COLORS.map((c) => {
                 const selected = penColor.toLowerCase() === c.hex.toLowerCase();
                 return (
@@ -510,7 +630,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
                     title={c.name}
                     onClick={() => onChangeColor(c.hex)}
                     style={{ backgroundColor: c.hex }}
-                    className={`w-4 h-4 rounded-full border transition-transform ${
+                    className={`w-3.5 h-3.5 rounded-full border transition-transform shrink-0 ${
                       selected
                         ? 'scale-115 ring-2 ring-sky-400 ring-offset-2 ring-offset-white dark:ring-offset-[#151922] border-zinc-400'
                         : 'border-zinc-400/50 dark:border-white/20 hover:scale-110'
@@ -521,7 +641,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
 
               <label
                 title="Custom ink color"
-                className="relative w-4 h-4 rounded-full border border-zinc-300 dark:border-white/25 overflow-hidden cursor-pointer flex items-center justify-center bg-gradient-to-tr from-rose-400 via-amber-300 to-cyan-400"
+                className="relative w-3.5 h-3.5 rounded-full border border-zinc-300 dark:border-white/25 overflow-hidden cursor-pointer flex items-center justify-center bg-gradient-to-tr from-rose-400 via-amber-300 to-cyan-400 shrink-0"
               >
                 <input
                   type="color"
@@ -536,7 +656,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
             <div className="hidden sm:block h-4 w-px bg-zinc-200 dark:bg-white/[0.09]" />
 
             {/* Nib Size Presets (0.6mm / 1.2mm / 2.4mm) + Fine Slider + Opacity + Shape Snap */}
-            <div className="flex items-center gap-2 px-0.5">
+            <div className="flex items-center gap-1.5">
               <div className="hidden sm:flex items-center gap-0.5 bg-zinc-100 dark:bg-white/[0.05] rounded-lg p-0.5 border border-zinc-200/70 dark:border-white/[0.06]">
                 {sizePresets.map((preset, idx) => {
                   const active = Math.abs(penWidthMm - preset) < 0.12;
@@ -556,7 +676,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
                       }`}
                     >
                       <span
-                        className="rounded-full shrink-0"
+                        className="hidden 2xl:block rounded-full shrink-0"
                         style={{
                           width: `${dotPx}px`,
                           height: `${dotPx}px`,
@@ -569,10 +689,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
                 })}
               </div>
 
-              <label className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300">
+              <label className="flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300">
                 <span
                   data-testid="active-width-readout"
-                  className="font-mono text-[11px] tabular-nums w-11 text-right"
+                  className="font-mono text-[11px] tabular-nums w-10 text-right"
                 >
                   {penWidthMm.toFixed(1)}mm
                 </span>
@@ -584,11 +704,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
                   step={0.1}
                   value={penWidthMm}
                   onChange={(e) => onChangeWidthMm(parseFloat(e.target.value))}
-                  className="w-16 sm:w-20 accent-sky-500 cursor-pointer"
+                  className="w-11 sm:w-12 accent-sky-500 cursor-pointer"
                 />
               </label>
 
-              <label className="hidden xl:flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300">
+              <label className="hidden xl:flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300">
                 <span className="font-mono text-[11px] tabular-nums w-8 text-right">
                   {Math.round((activeTool === 'highlighter' ? Math.min(penOpacity, 0.45) : penOpacity) * 100)}%
                 </span>
@@ -600,7 +720,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
                   step={0.05}
                   value={penOpacity}
                   onChange={(e) => onChangeOpacity(parseFloat(e.target.value))}
-                  className="w-12 accent-sky-500 cursor-pointer"
+                  className="w-9 accent-sky-500 cursor-pointer"
                 />
               </label>
 
@@ -609,14 +729,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = React.memo(({
                 aria-label="Toggle hold-to-snap shape recognition"
                 title="Hold stylus still at stroke end to snap lines & shapes"
                 onClick={onToggleShapeSnap}
-                className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   shapeSnapEnabled
                     ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30'
                     : 'text-zinc-500 hover:bg-zinc-100 dark:hover:bg-white/[0.06]'
                 }`}
               >
                 <Shapes className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">Snap</span>
+                <span className="hidden 2xl:inline">Snap</span>
               </button>
             </div>
           </>

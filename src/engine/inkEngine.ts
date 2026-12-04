@@ -817,6 +817,8 @@ export function getPointsBounds(points: Vec2[]): BoundingBox {
   };
 }
 
+const strokeBoundsCache = new WeakMap<Stroke, BoundingBox>();
+
 export function getStrokeBounds(stroke: Stroke): BoundingBox {
   const b = getPointsBounds(stroke.points);
   const pad = mmToPx(stroke.widthMm) * (stroke.tool === 'highlighter' ? 1.2 : 0.75);
@@ -826,6 +828,27 @@ export function getStrokeBounds(stroke: Stroke): BoundingBox {
     width: b.width + pad * 2,
     height: b.height + pad * 2,
   };
+}
+
+/**
+ * Returns a WeakMap-cached stroke bounding box for immutable Stroke objects.
+ * Accelerates eraser and lasso hit-testing by skipping distant strokes in O(1).
+ */
+export function getStrokeBoundsCached(stroke: Stroke): BoundingBox {
+  const cached = strokeBoundsCache.get(stroke);
+  if (cached) return cached;
+  const computed = getStrokeBounds(stroke);
+  strokeBoundsCache.set(stroke, computed);
+  return computed;
+}
+
+export function boundsOverlap(a: BoundingBox, b: BoundingBox): boolean {
+  return (
+    a.x <= b.x + b.width &&
+    a.x + a.width >= b.x &&
+    a.y <= b.y + b.height &&
+    a.y + a.height >= b.y
+  );
 }
 
 /**
@@ -1018,7 +1041,7 @@ export function recognizeShape(
 }
 
 /**
- * Hit-test if a circle (eraser) touches a stroke.
+ * Hit-test if a circle (eraser) touches a stroke, using cached AABB rejection first.
  */
 export function doesCircleTouchStroke(
   stroke: Stroke,
@@ -1026,11 +1049,23 @@ export function doesCircleTouchStroke(
   cy: number,
   eraserRadius: number
 ): boolean {
+  const pts = stroke.points;
+  if (pts.length === 0) return false;
+
+  const box = getStrokeBoundsCached(stroke);
+  const rejectMargin = eraserRadius + 2;
+  if (
+    cx < box.x - rejectMargin ||
+    cx > box.x + box.width + rejectMargin ||
+    cy < box.y - rejectMargin ||
+    cy > box.y + box.height + rejectMargin
+  ) {
+    return false;
+  }
+
   const halfW = mmToPx(stroke.widthMm) * (stroke.tool === 'highlighter' ? 1.1 : 0.5);
   const threshold = eraserRadius + halfW;
   const center = { x: cx, y: cy };
-  const pts = stroke.points;
-  if (pts.length === 0) return false;
   if (pts.length === 1) return dist(pts[0], center) <= threshold;
 
   for (let i = 0; i < pts.length - 1; i++) {
@@ -1060,7 +1095,7 @@ export function eraseStrokesByStroke(
     }
     return true;
   });
-  return { strokes: next, changed };
+  return { strokes: changed ? next : strokes, changed };
 }
 
 /**
@@ -1197,7 +1232,7 @@ export function eraseStrokesPrecision(
     });
   }
 
-  return { strokes: result, changed };
+  return { strokes: changed ? result : strokes, changed };
 }
 
 /**
@@ -1220,8 +1255,16 @@ export function isPointInPolygon(point: Vec2, polygon: Vec2[]): boolean {
   return inside;
 }
 
-export function isStrokeInLasso(stroke: Stroke, polygon: Vec2[]): boolean {
+export function isStrokeInLasso(
+  stroke: Stroke,
+  polygon: Vec2[],
+  polygonBounds?: BoundingBox
+): boolean {
   if (polygon.length < 3 || stroke.points.length === 0) return false;
+  const pBounds = polygonBounds ?? getPointsBounds(polygon);
+  if (!boundsOverlap(getStrokeBoundsCached(stroke), pBounds)) {
+    return false;
+  }
   let insideCount = 0;
   const step = Math.max(1, Math.floor(stroke.points.length / 20));
   let sampled = 0;

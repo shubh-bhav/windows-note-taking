@@ -6,6 +6,7 @@ import {
   eraseStrokesByStroke,
   eraseStrokesPrecision,
   generateStrokeOutline,
+  getStrokeBoundsCached,
   isImageInLasso,
   isStrokeInLasso,
   recognizeShape,
@@ -338,4 +339,37 @@ test('drawLiveStrokeOnCanvas traces quadratic outline directly and returns dirty
   assert.ok(ops.includes('quadraticCurveTo'));
   assert.equal(ops[ops.length - 1], 'fill');
   assert.equal(mockCtx.globalAlpha, 1);
+});
+
+test('caches immutable stroke bounds and preserves array reference on empty eraser sweeps', () => {
+  const s1 = makeStroke([
+    { x: 40, y: 40, pressure: 0.5 },
+    { x: 100, y: 80, pressure: 0.6 },
+  ]);
+  const s2 = makeStroke(
+    [
+      { x: 500, y: 500, pressure: 0.5 },
+      { x: 580, y: 560, pressure: 0.6 },
+    ],
+    { id: 's2' }
+  );
+  const input = [s1, s2];
+
+  const b1 = getStrokeBoundsCached(s1);
+  const b2 = getStrokeBoundsCached(s1);
+  assert.equal(b1, b2);
+  assert.ok(b1.x < 40 && b1.x + b1.width > 100);
+
+  const missStroke = eraseStrokesByStroke(input, 300, 300, 16, false);
+  assert.equal(missStroke.changed, false);
+  assert.equal(missStroke.strokes, input);
+
+  const missPrecision = eraseStrokesPrecision(input, 300, 300, 16, false, () => 'unused');
+  assert.equal(missPrecision.changed, false);
+  assert.equal(missPrecision.strokes, input);
+
+  const hit = eraseStrokesByStroke(input, 70, 60, 20, false);
+  assert.equal(hit.changed, true);
+  assert.equal(hit.strokes.length, 1);
+  assert.equal(hit.strokes[0].id, 's2');
 });

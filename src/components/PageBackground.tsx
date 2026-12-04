@@ -2,7 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { NotePage } from '../types/notebook';
 import { getPagePalette } from '../utils/pageColor';
 import { getCornellLayout } from '../utils/pageSizes';
-import { renderPdfPageToCanvas } from '../utils/pdfService';
+import { computePdfRenderDensity } from '../utils/pdfCache';
+import { cancelPdfCanvasRender, renderPdfPageToCanvas } from '../utils/pdfService';
 
 export { getPagePalette };
 
@@ -10,35 +11,51 @@ interface PageBackgroundProps {
   page: NotePage;
   zoom: number;
   isThumbnail?: boolean;
+  isNearViewport?: boolean;
   idPrefix?: string;
 }
 
 export const PageBackground: React.FC<PageBackgroundProps> = React.memo(
-  ({ page, zoom, isThumbnail = false, idPrefix = 'main' }) => {
+  ({ page, zoom, isThumbnail = false, isNearViewport = true, idPrefix = 'main' }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const palette = getPagePalette(page.theme, page.customBgColor);
 
     useEffect(() => {
-      if (!page.pdfRef || !canvasRef.current) return;
-      let cancelled = false;
+      const canvas = canvasRef.current;
+      if (!page.pdfRef || !canvas) return;
+      if (!isNearViewport) {
+        cancelPdfCanvasRender(canvas, true);
+        return;
+      }
+
+      let disposed = false;
       const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-      const density = isThumbnail ? 0.5 : Math.min(3, Math.max(1.5, zoom * dpr));
+      const density = computePdfRenderDensity(
+        page.width,
+        page.height,
+        zoom,
+        dpr,
+        isThumbnail
+      );
 
       renderPdfPageToCanvas(
         page.pdfRef.pdfAssetId,
         page.pdfRef.pageIndex,
-        canvasRef.current,
+        canvas,
         page.width,
-        density
+        density,
+        page.height
       ).catch(() => {
         // Ignore transient cancellation or missing asset errors gracefully
       });
 
       return () => {
-        cancelled = true;
-        void cancelled;
+        if (!disposed) {
+          disposed = true;
+          cancelPdfCanvasRender(canvas, false);
+        }
       };
-    }, [page.pdfRef, page.width, zoom, isThumbnail]);
+    }, [page.pdfRef, page.width, page.height, zoom, isThumbnail, isNearViewport]);
 
     if (page.pdfRef) {
       return (

@@ -45,6 +45,7 @@ export const PageThumbnailPreview: React.FC<PageThumbnailPreviewProps> = React.m
               page={page}
               zoom={scaleRatio}
               isThumbnail
+              isNearViewport={isVisible}
               idPrefix={idPrefix}
             />
             {page.images.map((img) => (

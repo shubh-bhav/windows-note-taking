@@ -59,6 +59,14 @@ import {
   setMeta,
 } from './utils/storage';
 import {
+  DEFAULT_PEN_PRESETS,
+  PenPreset,
+  findMatchingPresetIndex,
+  normalizePenPresets,
+  updatePenPresetSlot,
+} from './utils/penPresets';
+import { PageViewportRect, findCenteredPageId } from './utils/scrollPageTracker';
+import {
   SidebarViewMode,
   setThumbnailQueuePaused,
 } from './utils/thumbnailCache';
@@ -123,6 +131,9 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [sidebarViewMode, setSidebarViewMode] = useState<SidebarViewMode>('preview');
+  const [penPresets, setPenPresets] = useState<PenPreset[]>(() => DEFAULT_PEN_PRESETS);
+  const [settledZoom, setSettledZoom] = useState<number>(zoom);
+  const [isZoomSettling, setIsZoomSettling] = useState<boolean>(false);
   const [gridOverviewOpen, setGridOverviewOpen] = useState<boolean>(false);
   const [storageStatus, setStorageStatus] = useState<StorageLocationStatus>({
     backend: 'browser-default',
@@ -133,6 +144,8 @@ export default function App() {
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const programmaticScrollUntilRef = useRef<number>(0);
+  const zoomSettlingRef = useRef<boolean>(false);
   const panDragRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(
     null
   );
@@ -206,6 +219,7 @@ export default function App() {
 
         const lastActiveId = await getMeta<string>('activeNotebookId');
         const savedViewMode = await getMeta<SidebarViewMode>('sidebarViewMode');
+        const savedPenPresets = await getMeta<PenPreset[]>('penPresets');
         const initialNb = all.find((n) => n.id === lastActiveId) ?? all[0];
         const status = await getStorageLocationStatus();
 
@@ -215,6 +229,9 @@ export default function App() {
         setActivePageId(initialNb.pages[0]?.id ?? '');
         if (savedViewMode === 'preview' || savedViewMode === 'compact') {
           setSidebarViewMode(savedViewMode);
+        }
+        if (savedPenPresets) {
+          setPenPresets(normalizePenPresets(savedPenPresets));
         }
         setStorageStatus(status);
         setIsLoaded(true);
@@ -308,16 +325,40 @@ export default function App() {
   const thumbnailContextActiveRef = useRef<boolean>(true);
 
   useEffect(() => {
+    if (zoom === settledZoom) {
+      if (zoomSettlingRef.current) {
+        zoomSettlingRef.current = false;
+        setIsZoomSettling(false);
+      }
+      return;
+    }
+    if (!zoomSettlingRef.current) {
+      zoomSettlingRef.current = true;
+      setIsZoomSettling(true);
+    }
+    const timerId = window.setTimeout(() => {
+      zoomSettlingRef.current = false;
+      setIsZoomSettling(false);
+      setSettledZoom(zoom);
+    }, 145);
+    return () => window.clearTimeout(timerId);
+  }, [zoom, settledZoom]);
+
+  useEffect(() => {
     const hasVisibleThumbSurface =
       gridOverviewOpen || (sidebarOpen && sidebarViewMode === 'preview');
     thumbnailContextActiveRef.current = hasVisibleThumbSurface;
-    setThumbnailQueuePaused(isUserDrawingRef.current || !hasVisibleThumbSurface);
-  }, [gridOverviewOpen, sidebarOpen, sidebarViewMode]);
+    setThumbnailQueuePaused(
+      isUserDrawingRef.current || !hasVisibleThumbSurface || isZoomSettling
+    );
+  }, [gridOverviewOpen, sidebarOpen, sidebarViewMode, isZoomSettling]);
 
   const handleDrawingStateChange = useCallback(
     (drawing: boolean) => {
       isUserDrawingRef.current = drawing;
-      setThumbnailQueuePaused(drawing || !thumbnailContextActiveRef.current);
+      setThumbnailQueuePaused(
+        drawing || !thumbnailContextActiveRef.current || zoomSettlingRef.current
+      );
       if (drawing) {
         cancelPendingSaveTimers();
       } else if (dirtyNotebookRef.current) {
@@ -391,6 +432,74 @@ export default function App() {
       observer.disconnect();
     };
   }, [isLoaded, activeNotebook?.id, pagesOrderKey]);
+
+  // Auto-update active page indicator as the user scrolls through multi-page notebooks or PDFs
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!isLoaded || !vp) return;
+    let rafId: number | null = null;
+    let trailingTimerId: number | null = null;
+
+    const clearTrailing = () => {
+      if (trailingTimerId !== null) {
+        window.clearTimeout(trailingTimerId);
+        trailingTimerId = null;
+      }
+    };
+
+    const syncActivePageFromScroll = () => {
+      rafId = null;
+      if (isUserDrawingRef.current) return;
+      const now = performance.now();
+      const remaining = programmaticScrollUntilRef.current - now;
+      if (remaining > 0) {
+        clearTrailing();
+        trailingTimerId = window.setTimeout(() => {
+          trailingTimerId = null;
+          syncActivePageFromScroll();
+        }, remaining + 20);
+        return;
+      }
+      const nb = activeNotebookRef.current;
+      if (!nb || nb.pages.length <= 1) return;
+
+      const vpRect = vp.getBoundingClientRect();
+      const rects: PageViewportRect[] = [];
+      for (let i = 0; i < nb.pages.length; i++) {
+        const p = nb.pages[i];
+        const el = pageRefs.current[p.id];
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        rects.push({ pageId: p.id, top: r.top, bottom: r.bottom });
+      }
+      const centeredId = findCenteredPageId(rects, vpRect.top, vpRect.bottom);
+      if (centeredId && centeredId !== activePageIdRef.current) {
+        setActivePageId(centeredId);
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(syncActivePageFromScroll);
+    };
+
+    const cancelProgrammaticSuppression = () => {
+      if (programmaticScrollUntilRef.current > 0) {
+        programmaticScrollUntilRef.current = 0;
+      }
+    };
+
+    vp.addEventListener('scroll', onScroll, { passive: true });
+    vp.addEventListener('wheel', cancelProgrammaticSuppression, { passive: true });
+    vp.addEventListener('touchstart', cancelProgrammaticSuppression, { passive: true });
+    return () => {
+      vp.removeEventListener('scroll', onScroll);
+      vp.removeEventListener('wheel', cancelProgrammaticSuppression);
+      vp.removeEventListener('touchstart', cancelProgrammaticSuppression);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      clearTrailing();
+    };
+  }, [isLoaded, activeNotebook?.id]);
 
   // Flush any pending notebook edits immediately when hiding window or closing app
   useEffect(() => {
@@ -490,6 +599,56 @@ export default function App() {
       setPenWidthMm(clamped);
     },
     [activeTool]
+  );
+
+  const activePresetIndex = useMemo(
+    () =>
+      findMatchingPresetIndex(penPresets, activeTool, penColor, penWidthMm, penOpacity),
+    [penPresets, activeTool, penColor, penWidthMm, penOpacity]
+  );
+
+  const handleApplyPenPreset = useCallback(
+    (slotIndex: number) => {
+      const preset = penPresets[slotIndex];
+      if (!preset) return;
+      if (preset.tool === 'highlighter') {
+        lastHighlighterWidthRef.current = preset.widthMm;
+      } else {
+        lastPenWidthRef.current = preset.widthMm;
+      }
+      setActiveTool(preset.tool);
+      setPenColor(preset.color);
+      setPenWidthMm(preset.widthMm);
+      setPenOpacity(preset.opacity);
+      setSelection(null);
+      setSelectedImageId(null);
+      setSelectedTextId(null);
+      setEditingTextId(null);
+    },
+    [penPresets]
+  );
+
+  const handleSavePenPreset = useCallback(
+    (slotIndex: number) => {
+      if (
+        activeTool !== 'fountain' &&
+        activeTool !== 'ballpoint' &&
+        activeTool !== 'highlighter'
+      ) {
+        return;
+      }
+      setPenPresets((prev) => {
+        const next = updatePenPresetSlot(prev, slotIndex, {
+          tool: activeTool,
+          color: penColor,
+          widthMm: penWidthMm,
+          opacity: penOpacity,
+        });
+        setMeta('penPresets', next).catch(() => {});
+        return next;
+      });
+    },
+    [activeTool, penColor, penWidthMm, penOpacity]
   );
 
   const handleDeleteSelection = useCallback(() => {
@@ -741,21 +900,26 @@ export default function App() {
 
   const handleEraseAt = useCallback(
     (pageId: string, x: number, y: number, isFirstInBatch: boolean) => {
-      if (isFirstInBatch && activeNotebookRef.current) {
-        eraseSnapshotRef.current = activeNotebookRef.current;
+      const curNb = activeNotebookRef.current;
+      const curPage = curNb?.pages.find((p) => p.id === pageId);
+      if (!curPage || curPage.strokes.length === 0) return;
+
+      if (isFirstInBatch && curNb) {
+        eraseSnapshotRef.current = curNb;
       }
       const radiusPage = eraserSizePx;
 
-      setNotebooks((prev) =>
-        prev.map((nb) => {
+      setNotebooks((prev) => {
+        let anyChanged = false;
+        const nextNotebooks = prev.map((nb) => {
           if (nb.id !== activeNotebookId) return nb;
-          let anyChanged = false;
+          let nbChanged = false;
           const nextPages = nb.pages.map((p) => {
             if (p.id !== pageId) return p;
             if (eraserMode === 'stroke') {
               const res = eraseStrokesByStroke(p.strokes, x, y, radiusPage, eraserHighlighterOnly);
               if (!res.changed) return p;
-              anyChanged = true;
+              nbChanged = true;
               return { ...p, strokes: res.strokes };
             } else {
               const res = eraseStrokesPrecision(
@@ -767,14 +931,16 @@ export default function App() {
                 () => `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
               );
               if (!res.changed) return p;
-              anyChanged = true;
+              nbChanged = true;
               return { ...p, strokes: res.strokes };
             }
           });
-          if (!anyChanged) return nb;
+          if (!nbChanged) return nb;
+          anyChanged = true;
           return { ...nb, pages: nextPages, updatedAt: Date.now() };
-        })
-      );
+        });
+        return anyChanged ? nextNotebooks : prev;
+      });
     },
     [activeNotebookId, eraserMode, eraserSizePx, eraserHighlighterOnly]
   );
@@ -816,7 +982,10 @@ export default function App() {
     (pageId: string, polygon: Vec2[]) => {
       const page = activeNotebookRef.current?.pages.find((p) => p.id === pageId);
       if (!page) return;
-      const strokeIds = page.strokes.filter((s) => isStrokeInLasso(s, polygon)).map((s) => s.id);
+      const polyBounds = getPointsBounds(polygon);
+      const strokeIds = page.strokes
+        .filter((s) => isStrokeInLasso(s, polygon, polyBounds))
+        .map((s) => s.id);
       const imageIds = page.images.filter((i) => isImageInLasso(i, polygon)).map((i) => i.id);
       if (strokeIds.length === 0 && imageIds.length === 0) {
         setSelection(null);
@@ -1600,6 +1769,7 @@ export default function App() {
   // Page operations (memoized so PageSidebar skips redundant re-renders)
   const handleSelectPageFromSidebar = useCallback((pageId: string) => {
     setActivePageId(pageId);
+    programmaticScrollUntilRef.current = performance.now() + 650;
     const el = pageRefs.current[pageId];
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1634,6 +1804,7 @@ export default function App() {
       pages: [...cur.pages, newPage],
     }));
     setActivePageId(newPage.id);
+    programmaticScrollUntilRef.current = performance.now() + 650;
     window.setTimeout(() => {
       pageRefs.current[newPage.id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
@@ -1820,6 +1991,7 @@ export default function App() {
         setSelection(null);
         setSelectedImageId(null);
         setActiveTool('fountain');
+        programmaticScrollUntilRef.current = performance.now() + 650;
         window.setTimeout(() => {
           viewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
         }, 60);
@@ -1832,6 +2004,7 @@ export default function App() {
         setSelection(null);
         setSelectedImageId(null);
         setActiveTool('fountain');
+        programmaticScrollUntilRef.current = performance.now() + 650;
         window.setTimeout(() => {
           pageRefs.current[firstPageId]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }, 80);
@@ -2146,6 +2319,10 @@ export default function App() {
         onRecolorSelection={handleRecolorSelection}
         onDuplicateSelection={handleDuplicateSelection}
         onDeleteSelection={handleDeleteSelection}
+        penPresets={penPresets}
+        activePresetIndex={activePresetIndex}
+        onApplyPenPreset={handleApplyPenPreset}
+        onSavePenPreset={handleSavePenPreset}
         pwaButton={pwaButtonNode}
       />
 
@@ -2206,6 +2383,7 @@ export default function App() {
                   (nearPageIds.size === 0 && idx < 2)
                 }
                 zoom={zoom}
+                settledZoom={settledZoom}
                 activeTool={activeTool}
                 penColor={penColor}
                 penWidthMm={penWidthMm}
