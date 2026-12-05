@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('vellumDesktop', {
   getPdfAsset: (id) => ipcRenderer.invoke('vellum:storage:getPdfAsset', id),
   getMeta: (key) => ipcRenderer.invoke('vellum:storage:getMeta', key),
   setMeta: (key, value) => ipcRenderer.invoke('vellum:storage:setMeta', key, value),
+  saveExportFile: (payload) => ipcRenderer.invoke('vellum:file:saveExport', payload),
+  openDocumentFile: (payload) => ipcRenderer.invoke('vellum:file:openDocument', payload),
 });

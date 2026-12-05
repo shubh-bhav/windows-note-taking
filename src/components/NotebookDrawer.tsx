@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { Notebook, PageTemplate, PageTheme } from '../types/notebook';
-import { StorageLocationStatus } from '../utils/storage';
+import { StorageLocationStatus, openDocumentWithFolderPreference } from '../utils/storage';
 import {
   PAGE_SIZE_PRESETS,
   PageOrientation,
@@ -171,10 +171,7 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
     onClose();
   };
 
-  const handlePdfChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const runImportPdfFile = async (file: File) => {
     setErrorMessage(null);
     setBusyMessage(`Importing ${file.name}...`);
     try {
@@ -187,10 +184,14 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
     }
   };
 
-  const handleBackupChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePdfChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    await runImportPdfFile(file);
+  };
+
+  const runImportBackupFile = async (file: File) => {
     setErrorMessage(null);
     setBusyMessage('Restoring .note backup...');
     try {
@@ -201,6 +202,13 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
     } finally {
       setBusyMessage(null);
     }
+  };
+
+  const handleBackupChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await runImportBackupFile(file);
   };
 
   const toggleExportPage = (id: string) => {
@@ -421,7 +429,14 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
 
             <button
               type="button"
-              onClick={() => pdfInputRef.current?.click()}
+              data-testid="drawer-import-pdf"
+              onClick={() => {
+                void openDocumentWithFolderPreference('pdf', () => pdfInputRef.current?.click()).then(
+                  (res) => {
+                    if (res.status === 'picked') void runImportPdfFile(res.file);
+                  }
+                );
+              }}
               className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-zinc-50 dark:bg-[#171b24] border border-zinc-200 dark:border-white/[0.09] hover:bg-zinc-100 dark:hover:bg-[#1d222e] text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors"
             >
               <FileUp className="w-4 h-4 text-sky-500" />
@@ -438,6 +453,7 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
+                data-testid="drawer-export-note"
                 onClick={onExportNoteBackup}
                 className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-zinc-50 dark:bg-[#171b24] border border-zinc-200 dark:border-white/[0.09] hover:bg-zinc-100 dark:hover:bg-[#1d222e] text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors"
               >
@@ -446,7 +462,15 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => backupInputRef.current?.click()}
+                data-testid="drawer-import-note"
+                onClick={() => {
+                  void openDocumentWithFolderPreference(
+                    'note',
+                    () => backupInputRef.current?.click()
+                  ).then((res) => {
+                    if (res.status === 'picked') void runImportBackupFile(res.file);
+                  });
+                }}
                 className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-zinc-50 dark:bg-[#171b24] border border-zinc-200 dark:border-white/[0.09] hover:bg-zinc-100 dark:hover:bg-[#1d222e] text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors"
               >
                 <Upload className="w-3.5 h-3.5 text-amber-500" />
@@ -491,17 +515,25 @@ export const NotebookDrawer: React.FC<NotebookDrawerProps> = ({
                       : 'Browser Local Storage'}
                 </div>
                 {storageStatus.folderLabel ? (
-                  <p
-                    data-testid="storage-folder-path"
-                    title={storageStatus.folderLabel}
-                    className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 break-all leading-snug"
-                  >
-                    {storageStatus.folderLabel}
-                  </p>
+                  <>
+                    <p
+                      data-testid="storage-folder-path"
+                      title={storageStatus.folderLabel}
+                      className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 break-all leading-snug"
+                    >
+                      {storageStatus.folderLabel}
+                    </p>
+                    <p
+                      data-testid="storage-folder-routing-note"
+                      className="pt-1 text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug"
+                    >
+                      PDF and .note exports and file pickers start in this folder, while still letting you choose any other location.
+                    </p>
+                  </>
                 ) : (
                   <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
                     {storageStatus.previewNotice ??
-                      'Choose any folder (such as on your D: drive) to auto-save your notebooks directly there.'}
+                      'Choose any folder (such as on your D: drive) to auto-save notebooks and open or export files there by default.'}
                   </p>
                 )}
               </div>

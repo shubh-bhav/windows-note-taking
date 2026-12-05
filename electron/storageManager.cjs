@@ -51,6 +51,66 @@ async function writeStorageConfig(configPath, customFolderPath) {
   await atomicWriteFile(configPath, JSON.stringify(payload, null, 2));
 }
 
+function sanitizeExportFilename(rawName, expectedExt) {
+  const ext = typeof expectedExt === 'string' && expectedExt.startsWith('.')
+    ? expectedExt.toLowerCase()
+    : '';
+  const baseOnly = path.basename(typeof rawName === 'string' ? rawName : '');
+  const withoutExt =
+    ext && baseOnly.toLowerCase().endsWith(ext)
+      ? baseOnly.slice(0, baseOnly.length - ext.length)
+      : baseOnly;
+  const cleaned = withoutExt
+    .replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, 120);
+  const stem = cleaned || 'vellum-note';
+  return ext ? `${stem}${ext}` : stem;
+}
+
+function resolveInitialDialogDir(customFolderPath, fallbackDir) {
+  if (typeof customFolderPath === 'string' && customFolderPath.trim()) {
+    const resolved = path.resolve(customFolderPath.trim());
+    try {
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+        return resolved;
+      }
+    } catch {
+      // Fall back if custom folder is temporarily inaccessible
+    }
+  }
+  return path.resolve(fallbackDir);
+}
+
+function normalizeBinaryPayload(data) {
+  if (Buffer.isBuffer(data)) return data;
+  if (data instanceof Uint8Array) {
+    return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  }
+  if (data instanceof ArrayBuffer) {
+    return Buffer.from(data);
+  }
+  if (Array.isArray(data)) {
+    return Buffer.from(data);
+  }
+  if (typeof data === 'string') {
+    return Buffer.from(data, 'utf8');
+  }
+  throw new Error('Missing export payload data');
+}
+
+async function atomicWriteExportFile(targetPath, data) {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) {
+    throw new Error('Invalid export destination path');
+  }
+  const resolved = path.resolve(targetPath.trim());
+  await fs.promises.mkdir(path.dirname(resolved), { recursive: true });
+  const buffer = normalizeBinaryPayload(data);
+  await atomicWriteFile(resolved, buffer);
+  return resolved;
+}
+
 function createFolderStorage(folderPath) {
   const baseDir = path.resolve(folderPath);
   const notebooksDir = path.join(baseDir, 'notebooks');
@@ -237,9 +297,13 @@ function createFolderStorage(folderPath) {
 }
 
 module.exports = {
+  atomicWriteExportFile,
   createFolderStorage,
+  normalizeBinaryPayload,
   readStorageConfig,
   resolveConfinedPath,
+  resolveInitialDialogDir,
+  sanitizeExportFilename,
   sanitizeStorageId,
   writeStorageConfig,
 };

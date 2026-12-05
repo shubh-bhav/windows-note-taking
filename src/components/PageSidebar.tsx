@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   Copy,
   FilePlus2,
   FileUp,
@@ -39,6 +40,7 @@ interface PageSidebarProps {
   onSelectPage: (pageId: string) => void;
   onAddBlankPage: () => void;
   onAppendPdfFile: (file: File) => void;
+  onTriggerAddPdf?: (fallbackClick: () => void) => void;
   onDuplicatePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onMovePage: (pageId: string, dir: 'up' | 'down') => void;
@@ -55,11 +57,17 @@ const TEMPLATES: Array<{ id: PageTemplate; label: string }> = [
   { id: 'cornell', label: 'Cornell' },
 ];
 
-const THEMES: Array<{ id: Exclude<PageTheme, 'custom'>; label: string; swatch: string; lineHint: string }> = [
-  { id: 'pitch-black', label: 'Pitch Black', swatch: '#07090d', lineHint: '#334155' },
-  { id: 'dark-slate', label: 'Dark Slate', swatch: '#131926', lineHint: '#475569' },
-  { id: 'warm-paper', label: 'Warm Paper', swatch: '#fbf6ec', lineHint: '#d6ccb8' },
-  { id: 'pure-white', label: 'Pure White', swatch: '#ffffff', lineHint: '#cbd5e1' },
+const THEMES: Array<{
+  id: Exclude<PageTheme, 'custom'>;
+  label: string;
+  shortLabel: string;
+  swatch: string;
+  lineHint: string;
+}> = [
+  { id: 'pitch-black', label: 'Pitch Black', shortLabel: 'Pitch', swatch: '#07090d', lineHint: '#334155' },
+  { id: 'dark-slate', label: 'Dark Slate', shortLabel: 'Slate', swatch: '#131926', lineHint: '#475569' },
+  { id: 'warm-paper', label: 'Warm Paper', shortLabel: 'Warm', swatch: '#fbf6ec', lineHint: '#d6ccb8' },
+  { id: 'pure-white', label: 'Pure White', shortLabel: 'White', swatch: '#ffffff', lineHint: '#cbd5e1' },
 ];
 
 const CUSTOM_PAPER_PRESETS = [
@@ -167,7 +175,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
     onDuplicatePage,
     onDeletePage,
   }) => {
-    const thumbW = 148;
+    const thumbW = 156;
     const thumbH = Math.round((page.height / page.width) * thumbW);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(page.label ?? '');
@@ -198,10 +206,10 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
       <div
         data-testid={`thumbnail-page-${index + 1}`}
         data-thumb-page-id={page.id}
-        className={`group rounded-xl p-2 transition-colors border ${
+        className={`group rounded-xl p-2 transition-colors ${
           isActive
-            ? 'bg-sky-500/10 border-sky-500/60'
-            : 'bg-white/70 dark:bg-white/[0.02] border-zinc-200/80 dark:border-white/[0.06] hover:border-zinc-300 dark:hover:border-white/[0.14]'
+            ? 'bg-sky-500/10 ring-1 ring-sky-500/60'
+            : 'hover:bg-zinc-200/55 dark:hover:bg-white/[0.04]'
         }`}
       >
         <button
@@ -211,7 +219,11 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
           className="w-full flex flex-col items-center focus:outline-none"
         >
           <div
-            className="relative rounded-md overflow-hidden shadow-sm border border-zinc-300/60 dark:border-white/[0.1]"
+            className={`relative rounded-lg overflow-hidden transition-shadow ${
+              isActive
+                ? 'shadow-md ring-1 ring-sky-500/40'
+                : 'shadow-sm ring-1 ring-black/10 dark:ring-white/[0.1]'
+            }`}
             style={{ width: `${thumbW}px`, height: `${thumbH}px` }}
           >
             <PageThumbnailPreview
@@ -276,9 +288,11 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
           )}
         </div>
 
-        <div className="mt-1 flex items-center justify-between px-1">
+        <div className="mt-0.5 flex items-center justify-between px-1.5">
           <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
-            <span>{String(index + 1).padStart(2, '0')}</span>
+            <span className={isActive ? 'text-sky-600 dark:text-sky-400 font-semibold' : ''}>
+              {String(index + 1).padStart(2, '0')}
+            </span>
             <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-600">·</span>
             <span>{page.strokes.length}</span>
             {page.pdfRef && (
@@ -288,7 +302,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
               </>
             )}
           </div>
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 opacity-45 sm:opacity-35 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <button
               type="button"
               aria-label={`Move page ${index + 1} up`}
@@ -296,7 +310,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
               onClick={() => onMovePage(page.id, 'up')}
               className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500 disabled:opacity-25"
             >
-              <ArrowUp className="w-3.5 h-3.5" />
+              <ArrowUp className="w-3 h-3" />
             </button>
             <button
               type="button"
@@ -305,7 +319,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
               onClick={() => onMovePage(page.id, 'down')}
               className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500 disabled:opacity-25"
             >
-              <ArrowDown className="w-3.5 h-3.5" />
+              <ArrowDown className="w-3 h-3" />
             </button>
             <button
               type="button"
@@ -313,7 +327,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
               onClick={() => onDuplicatePage(page.id)}
               className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500"
             >
-              <Copy className="w-3.5 h-3.5" />
+              <Copy className="w-3 h-3" />
             </button>
             <button
               type="button"
@@ -322,7 +336,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
               onClick={() => onDeletePage(page.id)}
               className="p-1 rounded hover:bg-rose-500/20 text-zinc-500 hover:text-rose-500 disabled:opacity-25"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-3 h-3" />
             </button>
           </div>
         </div>
@@ -384,10 +398,10 @@ const PageCompactRow: React.FC<PageCompactRowProps> = React.memo(
     return (
       <div
         data-testid={`compact-page-${index + 1}`}
-        className={`group flex items-center gap-2 min-h-[40px] px-2.5 py-1.5 rounded-lg border transition-colors ${
+        className={`group flex items-center gap-2 min-h-[38px] px-2.5 py-1 rounded-lg transition-colors ${
           isActive
-            ? 'bg-sky-500/10 border-sky-500/60'
-            : 'bg-white/70 dark:bg-white/[0.02] border-zinc-200/80 dark:border-white/[0.06] hover:border-zinc-300 dark:hover:border-white/[0.14]'
+            ? 'bg-sky-500/12 ring-1 ring-sky-500/55'
+            : 'hover:bg-zinc-200/60 dark:hover:bg-white/[0.05]'
         }`}
       >
         <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
@@ -518,6 +532,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   onSelectPage,
   onAddBlankPage,
   onAppendPdfFile,
+  onTriggerAddPdf,
   onDuplicatePage,
   onDeletePage,
   onMovePage,
@@ -530,6 +545,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   const [visiblePageIds, setVisiblePageIds] = useState<Set<string>>(() => new Set());
   const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
   const currentCustomHex = normalizeHexColor(activePage?.customBgColor, '#1b2434');
+  const [pageSetupOpen, setPageSetupOpen] = useState(true);
   const [customPanelOpen, setCustomPanelOpen] = useState(false);
   const [hexDraft, setHexDraft] = useState(currentCustomHex);
 
@@ -627,276 +643,318 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
     onChangePageSize(activePage.height, activePage.width);
   };
 
+  const activeTemplateLabel =
+    TEMPLATES.find((t) => t.id === activePage?.template)?.label ?? 'Blank';
+  const activeSizeLabel =
+    PAGE_SIZE_PRESETS.find((p) => p.id === detectedSize.presetId)?.label ?? 'Custom';
+
   return (
     <aside
       aria-label="Page Thumbnails & Templates"
-      className="w-[252px] shrink-0 h-full flex flex-col border-r border-zinc-200/85 dark:border-white/[0.07] bg-[#f8f9fb] dark:bg-[#0e1117] z-20"
+      className="w-[256px] shrink-0 h-full flex flex-col border-r border-zinc-200/85 dark:border-white/[0.07] bg-[#f8f9fb] dark:bg-[#0e1117] z-20"
     >
-      {/* Template & Paper Theme Controls */}
-      <div className="p-3.5 border-b border-zinc-200/80 dark:border-white/[0.07] space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-xs font-semibold text-zinc-700 dark:text-zinc-200">
-            Paper &amp; Template
-          </h2>
+      {/* Collapsible Page Setup Inspector */}
+      <div className="border-b border-zinc-200/80 dark:border-white/[0.07]">
+        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => onToggleApplyGlobally(!applyGlobally)}
-            className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              applyGlobally
-                ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30'
-                : 'bg-zinc-200/70 dark:bg-white/[0.06] text-zinc-600 dark:text-zinc-300'
-            }`}
+            data-testid="sidebar-page-setup-toggle"
+            aria-expanded={pageSetupOpen}
+            onClick={() => setPageSetupOpen((o) => !o)}
+            className="flex items-center gap-1.5 min-w-0 text-left group focus:outline-none"
           >
-            {applyGlobally ? 'All Pages' : 'This Page'}
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-150 shrink-0 ${
+                pageSetupOpen ? '' : '-rotate-90'
+              }`}
+            />
+            <span className="font-display text-xs font-semibold text-zinc-700 dark:text-zinc-200 whitespace-nowrap">
+              Page Setup
+            </span>
+            {!pageSetupOpen && (
+              <span className="text-[11px] text-zinc-400 dark:text-zinc-500 truncate">
+                · {activeTemplateLabel} · {activeSizeLabel}
+              </span>
+            )}
           </button>
-        </div>
 
-        {/* Balanced 5-column Template Grid (zero orphan wrap) */}
-        <div className="grid grid-cols-5 gap-1">
-          {TEMPLATES.map((tpl) => {
-            const active = activePage?.template === tpl.id;
-            return (
-              <button
-                key={tpl.id}
-                type="button"
-                aria-label={`Template ${tpl.label}`}
-                onClick={() => onChangeTemplate(tpl.id)}
-                className={`py-1.5 px-1 rounded-lg flex flex-col items-center gap-1 text-[10px] font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950 font-semibold shadow-sm'
-                    : 'bg-zinc-200/60 dark:bg-white/[0.05] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-white/[0.1]'
-                }`}
-              >
-                <TemplateMiniGlyph template={tpl.id} />
-                <span>{tpl.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Paper Themes (4 quick presets + Custom any-color picker) */}
-        <div className="grid grid-cols-5 gap-1">
-          {THEMES.map((th) => {
-            const active = activePage?.theme === th.id;
-            return (
-              <button
-                key={th.id}
-                type="button"
-                aria-label={`Paper theme ${th.label}`}
-                title={th.label}
-                onClick={() => {
-                  setCustomPanelOpen(false);
-                  onChangeTheme(th.id);
-                }}
-                className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-lg border transition-colors ${
-                  active
-                    ? 'border-sky-500 bg-sky-500/10'
-                    : 'border-zinc-200 dark:border-white/[0.08] hover:border-zinc-400 dark:hover:border-white/20'
-                }`}
-              >
-                <span
-                  className="w-6 h-3.5 rounded border border-zinc-400/30 flex items-center justify-center"
-                  style={{ backgroundColor: th.swatch }}
-                >
-                  <span
-                    className="w-3.5 h-px rounded-full"
-                    style={{ backgroundColor: th.lineHint }}
-                  />
-                </span>
-                <span className="text-[10px] font-medium text-zinc-600 dark:text-zinc-300 truncate max-w-full">
-                  {th.label.split(' ')[0]}
-                </span>
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            data-testid="paper-theme-custom"
-            aria-label="Paper theme Custom Color"
-            title="Choose any custom page color"
-            onClick={() => {
-              const nextOpen = activePage?.theme === 'custom' ? !customPanelOpen : true;
-              setCustomPanelOpen(nextOpen);
-              if (activePage?.theme !== 'custom') {
-                onChangeTheme('custom', currentCustomHex);
-              }
-            }}
-            className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-lg border transition-colors ${
-              activePage?.theme === 'custom'
-                ? 'border-sky-500 bg-sky-500/10'
-                : 'border-zinc-200 dark:border-white/[0.08] hover:border-zinc-400 dark:hover:border-white/20'
-            }`}
-          >
-            <span
-              className="w-6 h-3.5 rounded border border-zinc-400/35 flex items-center justify-center"
-              style={
-                activePage?.theme === 'custom'
-                  ? { backgroundColor: currentCustomHex }
-                  : {
-                      background:
-                        'linear-gradient(135deg, #0ea5e9 0%, #8b5cf6 50%, #f59e0b 100%)',
-                    }
-              }
+          {pageSetupOpen && (
+            <button
+              type="button"
+              onClick={() => onToggleApplyGlobally(!applyGlobally)}
+              className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                applyGlobally
+                  ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30'
+                  : 'bg-zinc-200/75 dark:bg-white/[0.06] text-zinc-600 dark:text-zinc-300'
+              }`}
             >
-              <Palette className="w-2.5 h-2.5 text-white drop-shadow" />
-            </span>
-            <span className="text-[10px] font-medium text-zinc-600 dark:text-zinc-300 truncate max-w-full">
-              Color
-            </span>
-          </button>
+              {applyGlobally ? 'All Pages' : 'This Page'}
+            </button>
+          )}
         </div>
 
-        {(customPanelOpen || activePage?.theme === 'custom') && (
-          <div
-            data-testid="custom-page-color-panel"
-            className="p-2.5 rounded-xl bg-white dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.08] space-y-2"
-          >
-            <div className="flex items-center gap-2">
-              <label
-                title="Pick any page background color"
-                className="relative w-7 h-7 rounded-lg border border-zinc-300 dark:border-white/20 overflow-hidden cursor-pointer shrink-0 shadow-sm"
-                style={{ backgroundColor: currentCustomHex }}
-              >
-                <input
-                  type="color"
-                  data-testid="custom-page-color-input"
-                  aria-label="Custom page background color picker"
-                  value={currentCustomHex}
-                  onChange={(e) => {
-                    const hex = normalizeHexColor(e.target.value, currentCustomHex);
-                    setHexDraft(hex);
-                    onChangeTheme('custom', hex);
-                  }}
-                  className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
-                />
-              </label>
+        {pageSetupOpen && (
+          <div className="px-3.5 pb-3 space-y-2.5">
+            {/* Template Segmented Selector */}
+            <div className="grid grid-cols-5 gap-1 p-0.5 rounded-xl bg-zinc-200/65 dark:bg-white/[0.04] border border-zinc-200/80 dark:border-white/[0.06]">
+              {TEMPLATES.map((tpl) => {
+                const active = activePage?.template === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    aria-label={`Template ${tpl.label}`}
+                    onClick={() => onChangeTemplate(tpl.id)}
+                    className={`py-1.5 px-1 rounded-[10px] flex flex-col items-center gap-0.5 text-[10px] font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-sky-500 text-zinc-900 dark:text-slate-950 font-semibold shadow-sm'
+                        : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <TemplateMiniGlyph template={tpl.id} />
+                    <span>{tpl.label}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-              <input
-                type="text"
-                aria-label="Custom page hex color"
-                data-testid="custom-page-hex-input"
-                value={hexDraft}
-                maxLength={7}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setHexDraft(val);
-                  if (/^#?[0-9a-fA-F]{6}$/.test(val.trim())) {
-                    onChangeTheme('custom', normalizeHexColor(val, currentCustomHex));
+            {/* Paper Color Swatches (clean unboxed swatches) */}
+            <div className="grid grid-cols-5 gap-1 pt-0.5">
+              {THEMES.map((th) => {
+                const active = activePage?.theme === th.id;
+                return (
+                  <button
+                    key={th.id}
+                    type="button"
+                    aria-label={`Paper theme ${th.label}`}
+                    title={th.label}
+                    onClick={() => {
+                      setCustomPanelOpen(false);
+                      onChangeTheme(th.id);
+                    }}
+                    className="flex flex-col items-center gap-1 py-0.5 group focus:outline-none"
+                  >
+                    <span
+                      className={`w-8 h-5 rounded-md border flex items-center justify-center transition-all ${
+                        active
+                          ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-[#f8f9fb] dark:ring-offset-[#0e1117] border-sky-500/60'
+                          : 'border-zinc-300 dark:border-white/20 group-hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: th.swatch }}
+                    >
+                      <span
+                        className="w-4 h-px rounded-full"
+                        style={{ backgroundColor: th.lineHint }}
+                      />
+                    </span>
+                    <span
+                      className={`text-[10px] truncate max-w-full ${
+                        active
+                          ? 'font-semibold text-sky-600 dark:text-sky-400'
+                          : 'font-medium text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      {th.shortLabel}
+                    </span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                data-testid="paper-theme-custom"
+                aria-label="Paper theme Custom Color"
+                title="Choose any custom page color"
+                onClick={() => {
+                  const nextOpen = activePage?.theme === 'custom' ? !customPanelOpen : true;
+                  setCustomPanelOpen(nextOpen);
+                  if (activePage?.theme !== 'custom') {
+                    onChangeTheme('custom', currentCustomHex);
                   }
                 }}
-                onBlur={() => setHexDraft(currentCustomHex)}
-                placeholder="#1b2434"
-                className="flex-1 min-w-0 px-2 py-1 rounded-lg text-xs font-mono bg-zinc-100 dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-sky-500"
-              />
-            </div>
-
-            <div className="grid grid-cols-8 gap-1">
-              {CUSTOM_PAPER_PRESETS.map((preset) => (
-                <button
-                  key={preset.hex}
-                  type="button"
-                  title={preset.label}
-                  aria-label={`Set custom paper color ${preset.label}`}
-                  onClick={() => {
-                    setHexDraft(preset.hex);
-                    onChangeTheme('custom', preset.hex);
-                  }}
-                  style={{ backgroundColor: preset.hex }}
-                  className={`w-full aspect-square rounded-md border transition-transform hover:scale-110 ${
-                    activePage?.theme === 'custom' && currentCustomHex === preset.hex
-                      ? 'ring-2 ring-sky-500 border-white'
-                      : 'border-zinc-400/40'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Page Size & Orientation */}
-        {activePage && (
-          <div className="pt-2.5 border-t border-zinc-200/70 dark:border-white/[0.06] space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap shrink-0">
-                Page Size
-              </span>
-              <span
-                data-testid="sidebar-page-size-readout"
-                title={formatPageSizeSummary(activePage.width, activePage.height)}
-                className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500 whitespace-nowrap shrink-0"
+                className="flex flex-col items-center gap-1 py-0.5 group focus:outline-none"
               >
-                {Math.round(activePage.width)} × {Math.round(activePage.height)} px
-              </span>
+                <span
+                  className={`w-8 h-5 rounded-md border flex items-center justify-center transition-all ${
+                    activePage?.theme === 'custom'
+                      ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-[#f8f9fb] dark:ring-offset-[#0e1117] border-sky-500/60'
+                      : 'border-zinc-300 dark:border-white/20 group-hover:scale-105'
+                  }`}
+                  style={
+                    activePage?.theme === 'custom'
+                      ? { backgroundColor: currentCustomHex }
+                      : {
+                          background:
+                            'linear-gradient(135deg, #0ea5e9 0%, #8b5cf6 50%, #f59e0b 100%)',
+                        }
+                  }
+                >
+                  <Palette className="w-3 h-3 text-white drop-shadow" />
+                </span>
+                <span
+                  className={`text-[10px] truncate max-w-full ${
+                    activePage?.theme === 'custom'
+                      ? 'font-semibold text-sky-600 dark:text-sky-400'
+                      : 'font-medium text-zinc-500 dark:text-zinc-400'
+                  }`}
+                >
+                  Color
+                </span>
+              </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <StudioSelect
-                ariaLabel="Current page size"
-                testId="sidebar-page-size-select"
-                disabled={isPdfLockedPage}
-                value={detectedSize.presetId}
-                options={sizeOptions}
-                onChange={handleSelectSizePreset}
-              />
-
+            {(customPanelOpen || activePage?.theme === 'custom') && (
               <div
-                role="group"
-                aria-label="Page orientation"
-                className="flex items-center gap-0.5 p-0.5 rounded-xl bg-zinc-200/70 dark:bg-[#171b24] border border-zinc-200/90 dark:border-white/[0.08] shrink-0"
+                data-testid="custom-page-color-panel"
+                className="p-2.5 rounded-xl bg-white dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.08] space-y-2"
               >
-                <button
-                  type="button"
-                  data-testid="sidebar-orientation-portrait"
-                  aria-label="Portrait orientation"
-                  aria-pressed={!isSquarePage && detectedSize.orientation === 'portrait'}
-                  disabled={isPdfLockedPage || isSquarePage}
-                  onClick={() => handleSetOrientation('portrait')}
-                  title="Portrait"
-                  className={`p-1.5 rounded-lg transition-colors disabled:opacity-35 ${
-                    !isSquarePage && detectedSize.orientation === 'portrait'
-                      ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  <svg viewBox="0 0 14 14" className="w-3.5 h-3.5" aria-hidden="true">
-                    <rect x="3.25" y="1.5" width="7.5" height="11" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.35" />
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  data-testid="sidebar-orientation-landscape"
-                  aria-label="Landscape orientation"
-                  aria-pressed={!isSquarePage && detectedSize.orientation === 'landscape'}
-                  disabled={isPdfLockedPage || isSquarePage}
-                  onClick={() => handleSetOrientation('landscape')}
-                  title="Landscape"
-                  className={`p-1.5 rounded-lg transition-colors disabled:opacity-35 ${
-                    !isSquarePage && detectedSize.orientation === 'landscape'
-                      ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
-                      : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
-                  }`}
-                >
-                  <svg viewBox="0 0 14 14" className="w-3.5 h-3.5" aria-hidden="true">
-                    <rect x="1.5" y="3.25" width="11" height="7.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.35" />
-                  </svg>
-                </button>
-              </div>
-            </div>
+                <div className="flex items-center gap-2">
+                  <label
+                    title="Pick any page background color"
+                    className="relative w-7 h-7 rounded-lg border border-zinc-300 dark:border-white/20 overflow-hidden cursor-pointer shrink-0 shadow-sm"
+                    style={{ backgroundColor: currentCustomHex }}
+                  >
+                    <input
+                      type="color"
+                      data-testid="custom-page-color-input"
+                      aria-label="Custom page background color picker"
+                      value={currentCustomHex}
+                      onChange={(e) => {
+                        const hex = normalizeHexColor(e.target.value, currentCustomHex);
+                        setHexDraft(hex);
+                        onChangeTheme('custom', hex);
+                      }}
+                      className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                    />
+                  </label>
 
-            {isPdfLockedPage && (
-              <p className="text-[10px] text-zinc-400 dark:text-zinc-500 leading-tight">
-                PDF page size matches the source document.
-              </p>
+                  <input
+                    type="text"
+                    aria-label="Custom page hex color"
+                    data-testid="custom-page-hex-input"
+                    value={hexDraft}
+                    maxLength={7}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setHexDraft(val);
+                      if (/^#?[0-9a-fA-F]{6}$/.test(val.trim())) {
+                        onChangeTheme('custom', normalizeHexColor(val, currentCustomHex));
+                      }
+                    }}
+                    onBlur={() => setHexDraft(currentCustomHex)}
+                    placeholder="#1b2434"
+                    className="flex-1 min-w-0 px-2 py-1 rounded-lg text-xs font-mono bg-zinc-100 dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-8 gap-1">
+                  {CUSTOM_PAPER_PRESETS.map((preset) => (
+                    <button
+                      key={preset.hex}
+                      type="button"
+                      title={preset.label}
+                      aria-label={`Set custom paper color ${preset.label}`}
+                      onClick={() => {
+                        setHexDraft(preset.hex);
+                        onChangeTheme('custom', preset.hex);
+                      }}
+                      style={{ backgroundColor: preset.hex }}
+                      className={`w-full aspect-square rounded-md border transition-transform hover:scale-110 ${
+                        activePage?.theme === 'custom' && currentCustomHex === preset.hex
+                          ? 'ring-2 ring-sky-500 border-white'
+                          : 'border-zinc-400/40'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Page Size & Orientation */}
+            {activePage && (
+              <div className="pt-2 border-t border-zinc-200/70 dark:border-white/[0.06] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 whitespace-nowrap shrink-0">
+                    Page Size
+                  </span>
+                  <span
+                    data-testid="sidebar-page-size-readout"
+                    title={formatPageSizeSummary(activePage.width, activePage.height)}
+                    className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500 whitespace-nowrap shrink-0"
+                  >
+                    {Math.round(activePage.width)} × {Math.round(activePage.height)} px
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <StudioSelect
+                    ariaLabel="Current page size"
+                    testId="sidebar-page-size-select"
+                    disabled={isPdfLockedPage}
+                    value={detectedSize.presetId}
+                    options={sizeOptions}
+                    onChange={handleSelectSizePreset}
+                  />
+
+                  <div
+                    role="group"
+                    aria-label="Page orientation"
+                    className="flex items-center gap-0.5 p-0.5 rounded-xl bg-zinc-200/70 dark:bg-[#171b24] border border-zinc-200/90 dark:border-white/[0.08] shrink-0"
+                  >
+                    <button
+                      type="button"
+                      data-testid="sidebar-orientation-portrait"
+                      aria-label="Portrait orientation"
+                      aria-pressed={!isSquarePage && detectedSize.orientation === 'portrait'}
+                      disabled={isPdfLockedPage || isSquarePage}
+                      onClick={() => handleSetOrientation('portrait')}
+                      title="Portrait"
+                      className={`p-1.5 rounded-lg transition-colors disabled:opacity-35 ${
+                        !isSquarePage && detectedSize.orientation === 'portrait'
+                          ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                          : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      <svg viewBox="0 0 14 14" className="w-3.5 h-3.5" aria-hidden="true">
+                        <rect x="3.25" y="1.5" width="7.5" height="11" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.35" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="sidebar-orientation-landscape"
+                      aria-label="Landscape orientation"
+                      aria-pressed={!isSquarePage && detectedSize.orientation === 'landscape'}
+                      disabled={isPdfLockedPage || isSquarePage}
+                      onClick={() => handleSetOrientation('landscape')}
+                      title="Landscape"
+                      className={`p-1.5 rounded-lg transition-colors disabled:opacity-35 ${
+                        !isSquarePage && detectedSize.orientation === 'landscape'
+                          ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                          : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      <svg viewBox="0 0 14 14" className="w-3.5 h-3.5" aria-hidden="true">
+                        <rect x="1.5" y="3.25" width="11" height="7.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.35" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                {isPdfLockedPage && (
+                  <p className="text-[10px] text-zinc-400 dark:text-zinc-500 leading-tight">
+                    PDF page size matches the source document.
+                  </p>
+                )}
+              </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Pages Header */}
+      {/* Pages Navigator Header */}
       <div className="px-3.5 py-2.5 space-y-2 border-b border-zinc-200/80 dark:border-white/[0.07]">
         <div className="flex items-center justify-between gap-1.5">
-          <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap shrink-0">
+          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-200 tabular-nums whitespace-nowrap shrink-0">
             {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
           </span>
 
@@ -941,7 +999,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
               aria-label="Open page grid overview"
               title="All Pages Grid Overview (G)"
               onClick={onOpenGridOverview}
-              className="p-1.5 rounded-lg bg-zinc-200/70 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.11] text-zinc-600 dark:text-zinc-300 transition-colors shrink-0"
+              className="p-1.5 rounded-lg bg-white dark:bg-white/[0.05] border border-zinc-200/80 dark:border-white/[0.07] hover:bg-zinc-100 dark:hover:bg-white/[0.1] text-zinc-600 dark:text-zinc-300 transition-colors shrink-0"
             >
               <LayoutGrid className="w-3.5 h-3.5 text-sky-500" />
             </button>
@@ -955,8 +1013,12 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
             aria-label="Add PDF pages"
             title="Append PDF pages to this notebook"
             disabled={isImportingPdf}
-            onClick={() => pdfInputRef.current?.click()}
-            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-200/70 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.11] disabled:opacity-50 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+            onClick={() => {
+              const fallback = () => pdfInputRef.current?.click();
+              if (onTriggerAddPdf) onTriggerAddPdf(fallback);
+              else fallback();
+            }}
+            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-white/[0.05] border border-zinc-200/90 dark:border-white/[0.08] hover:bg-zinc-100 dark:hover:bg-white/[0.1] disabled:opacity-50 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
           >
             <FileUp className="w-3.5 h-3.5 text-sky-500" />
             <span>Add PDF</span>
@@ -987,8 +1049,8 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
       {/* Scrollable Thumbnail or Compact Page List */}
       <div
         ref={listScrollRef}
-        className={`flex-1 overflow-y-auto vellum-scroll p-3 ${
-          viewMode === 'compact' ? 'space-y-1.5' : 'space-y-2.5'
+        className={`flex-1 overflow-y-auto vellum-scroll px-2.5 py-2.5 ${
+          viewMode === 'compact' ? 'space-y-1' : 'space-y-2'
         }`}
       >
         {viewMode === 'compact'

@@ -3,8 +3,11 @@ const path = require('node:path');
 const { app, BrowserWindow, dialog, ipcMain, Menu, protocol, shell } = require('electron');
 const { getAssetMimeType, resolveAppAssetPath } = require('./assetResolver.cjs');
 const {
+  atomicWriteExportFile,
   createFolderStorage,
   readStorageConfig,
+  resolveInitialDialogDir,
+  sanitizeExportFilename,
   writeStorageConfig,
 } = require('./storageManager.cjs');
 
@@ -131,7 +134,7 @@ if (!gotSingleInstanceLock) {
       const result = await dialog.showOpenDialog(targetWin || undefined, {
         title: 'Choose Vellum Note Storage Folder',
         buttonLabel: 'Use This Folder',
-        defaultPath: customFolderPath || app.getPath('documents'),
+        defaultPath: resolveInitialDialogDir(customFolderPath, app.getPath('documents')),
         properties: ['openDirectory', 'createDirectory'],
       });
       if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
@@ -176,6 +179,91 @@ if (!gotSingleInstanceLock) {
     ipcMain.handle('vellum:storage:setMeta', async (_event, key, value) =>
       getActiveStore().setMeta(key, value)
     );
+
+    ipcMain.handle('vellum:file:saveExport', async (_event, payload) => {
+      if (!payload || (payload.kind !== 'pdf' && payload.kind !== 'note')) {
+        throw new Error('Unsupported export kind');
+      }
+      const ext = payload.kind === 'pdf' ? '.pdf' : '.note';
+      const safeName = sanitizeExportFilename(payload.suggestedName, ext);
+      const initialDir = resolveInitialDialogDir(customFolderPath, app.getPath('documents'));
+      const targetWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getFocusedWindow();
+      const result = await dialog.showSaveDialog(targetWin || undefined, {
+        title: payload.kind === 'pdf' ? 'Export PDF' : 'Save Notebook Backup (.note)',
+        buttonLabel: payload.kind === 'pdf' ? 'Export PDF' : 'Save .note',
+        defaultPath: path.join(initialDir, safeName),
+        filters:
+          payload.kind === 'pdf'
+            ? [{ name: 'PDF Document', extensions: ['pdf'] }]
+            : [{ name: 'Vellum Note Backup', extensions: ['note', 'json'] }],
+      });
+
+      if (result.canceled || !result.filePath) {
+        return { canceled: true, filePath: null };
+      }
+
+      const finalPath = path.extname(result.filePath)
+        ? result.filePath
+        : `${result.filePath}${ext}`;
+      const savedPath = await atomicWriteExportFile(finalPath, payload.data);
+      return { canceled: false, filePath: savedPath };
+    });
+
+    ipcMain.handle('vellum:file:openDocument', async (_event, payload) => {
+      const kind = payload?.kind;
+      if (kind !== 'pdf' && kind !== 'note' && kind !== 'image') {
+        throw new Error('Unsupported document kind');
+      }
+      const initialDir = resolveInitialDialogDir(customFolderPath, app.getPath('documents'));
+      const targetWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getFocusedWindow();
+      const filters =
+        kind === 'pdf'
+          ? [{ name: 'PDF Documents', extensions: ['pdf'] }]
+          : kind === 'note'
+            ? [{ name: 'Vellum Note Backups', extensions: ['note', 'json'] }]
+            : [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }];
+      const title =
+        kind === 'pdf'
+          ? 'Open PDF Document'
+          : kind === 'note'
+            ? 'Import .note Backup'
+            : 'Insert Image';
+
+      const result = await dialog.showOpenDialog(targetWin || undefined, {
+        title,
+        defaultPath: initialDir,
+        properties: ['openFile'],
+        filters,
+      });
+
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { canceled: true };
+      }
+
+      const filePath = path.resolve(result.filePaths[0]);
+      const data = await fs.promises.readFile(filePath);
+      const ext = path.extname(filePath).toLowerCase();
+      const mimeType =
+        kind === 'pdf'
+          ? 'application/pdf'
+          : kind === 'note'
+            ? 'application/json'
+            : ext === '.png'
+              ? 'image/png'
+              : ext === '.webp'
+                ? 'image/webp'
+                : ext === '.gif'
+                  ? 'image/gif'
+                  : 'image/jpeg';
+
+      return {
+        canceled: false,
+        filePath,
+        name: path.basename(filePath),
+        mimeType,
+        data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+      };
+    });
 
     createMainWindow();
 

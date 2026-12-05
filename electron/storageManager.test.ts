@@ -7,8 +7,11 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {
+  atomicWriteExportFile,
   createFolderStorage,
   readStorageConfig,
+  resolveInitialDialogDir,
+  sanitizeExportFilename,
   sanitizeStorageId,
   writeStorageConfig,
 } = require('./storageManager.cjs');
@@ -133,5 +136,42 @@ describe('Electron folder storage manager', () => {
     assert.equal(listed.length, 1);
     assert.equal(listed[0].updatedAt, 1007);
     assert.equal(listed[0].title, 'Rev 7');
+  });
+
+  it('sanitizes export filenames, resolves initial dialog folders, and writes exports atomically without disturbing notebook listings', async () => {
+    const selectedFolder = makeTempDir();
+    const fallbackFolder = makeTempDir();
+    const missingFolder = path.join(selectedFolder, 'does-not-exist');
+
+    assert.equal(sanitizeExportFilename('../evil/Physics: Notes?.pdf', '.pdf'), 'Physics_ Notes_.pdf');
+    assert.equal(sanitizeExportFilename('   ', '.note'), 'vellum-note.note');
+    assert.equal(sanitizeExportFilename('Lecture 04', '.pdf'), 'Lecture 04.pdf');
+
+    assert.equal(resolveInitialDialogDir(selectedFolder, fallbackFolder), selectedFolder);
+    assert.equal(resolveInitialDialogDir(missingFolder, fallbackFolder), fallbackFolder);
+    assert.equal(resolveInitialDialogDir(null, fallbackFolder), fallbackFolder);
+
+    const store = createFolderStorage(selectedFolder);
+    await store.saveNotebook({
+      id: 'nb-export-isolation',
+      title: 'Isolated Note',
+      createdAt: 1000,
+      updatedAt: 2000,
+      defaultTemplate: 'blank',
+      defaultTheme: 'pitch-black',
+      pages: [],
+    });
+
+    const exportedPdfPath = path.join(selectedFolder, sanitizeExportFilename('Isolated Note', '.pdf'));
+    const exportedNotePath = path.join(selectedFolder, sanitizeExportFilename('Isolated Note', '.note'));
+    await atomicWriteExportFile(exportedPdfPath, new Uint8Array([37, 80, 68, 70]));
+    await atomicWriteExportFile(exportedNotePath, JSON.stringify({ format: 'vellum-note-backup' }));
+
+    assert.equal(fs.readFileSync(exportedPdfPath).subarray(0, 4).toString('utf8'), '%PDF');
+    assert.ok(fs.existsSync(exportedNotePath));
+
+    const notebooks = await store.listNotebooks();
+    assert.equal(notebooks.length, 1);
+    assert.equal(notebooks[0].id, 'nb-export-isolation');
   });
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FilePlus2, FileUp, FolderPlus, X } from 'lucide-react';
+import { FilePlus2, FileUp, FolderCheck, FolderPlus, X } from 'lucide-react';
 import {
   clamp,
   eraseStrokesByStroke,
@@ -48,10 +48,12 @@ import {
   chooseStorageFolderAndSync,
   createNotebookBackupPayload,
   deleteNotebookById,
+  exportWithFolderPreference,
   getMeta,
   getStorageLocationStatus,
   listNotebooks,
   openActiveStorageFolder,
+  openDocumentWithFolderPreference,
   reconnectBrowserStorageFolder,
   resetStorageFolderAndSync,
   restoreNotebookBackupPayload,
@@ -71,17 +73,6 @@ import {
   setThumbnailQueuePaused,
 } from './utils/thumbnailCache';
 import { createBlankNotebook, createWelcomeNotebook } from './utils/welcomeNotebook';
-
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
 
 export default function App() {
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
@@ -128,6 +119,7 @@ export default function App() {
   const [isImportingPdf, setIsImportingPdf] = useState<boolean>(false);
   const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [sidebarViewMode, setSidebarViewMode] = useState<SidebarViewMode>('preview');
@@ -169,6 +161,12 @@ export default function App() {
     window.addEventListener('blur', onBlur);
     return () => window.removeEventListener('blur', onBlur);
   }, []);
+
+  useEffect(() => {
+    if (!exportNotice) return;
+    const id = window.setTimeout(() => setExportNotice(null), 4200);
+    return () => window.clearTimeout(id);
+  }, [exportNotice]);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -2057,11 +2055,25 @@ export default function App() {
     if (!nb) return;
     flushPendingSave();
     setIsExportingPdf(true);
+    setImportNotice(null);
     try {
-      const bytes = await exportNotebookToPdf(nb, pageIds);
-      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-      const safeName = (nb.title || 'vellum-note').replace(/[^a-z0-9-_]+/gi, '_');
-      downloadBlob(blob, `${safeName}.pdf`);
+      const result = await exportWithFolderPreference({
+        kind: 'pdf',
+        suggestedTitle: nb.title || 'vellum-note',
+        buildPayload: async () => ({
+          data: await exportNotebookToPdf(nb, pageIds),
+          mimeType: 'application/pdf',
+        }),
+      });
+      if (!result.canceled && result.savedLabel) {
+        setExportNotice(
+          result.method === 'browser-download'
+            ? `Exported ${result.savedLabel}`
+            : `Saved PDF to ${result.savedLabel}`
+        );
+      }
+    } catch (err) {
+      setImportNotice(err instanceof Error ? err.message : 'Unable to export PDF.');
     } finally {
       setIsExportingPdf(false);
     }
@@ -2073,10 +2085,30 @@ export default function App() {
 
   const handleExportNoteBackup = async () => {
     if (!activeNotebook) return;
-    const payload = await createNotebookBackupPayload(activeNotebook);
-    const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
-    const safeName = (activeNotebook.title || 'notebook').replace(/[^a-z0-9-_]+/gi, '_');
-    downloadBlob(blob, `${safeName}.note`);
+    flushPendingSave();
+    setImportNotice(null);
+    try {
+      const result = await exportWithFolderPreference({
+        kind: 'note',
+        suggestedTitle: activeNotebook.title || 'notebook',
+        buildPayload: async () => {
+          const payload = await createNotebookBackupPayload(activeNotebook);
+          return {
+            data: JSON.stringify(payload),
+            mimeType: 'application/json',
+          };
+        },
+      });
+      if (!result.canceled && result.savedLabel) {
+        setExportNotice(
+          result.method === 'browser-download'
+            ? `Exported ${result.savedLabel}`
+            : `Saved backup to ${result.savedLabel}`
+        );
+      }
+    } catch (err) {
+      setImportNotice(err instanceof Error ? err.message : 'Unable to export .note backup.');
+    }
   };
 
   const handleImportNoteBackup = async (file: File) => {
@@ -2214,6 +2246,27 @@ export default function App() {
     [insertImageFileToPage]
   );
   const handleSelectPdfFromToolbar = useCallback((file: File) => setPendingPdfFile(file), []);
+  const handleTriggerOpenToolbarImage = useCallback(
+    (fallbackClick: () => void) => {
+      void openDocumentWithFolderPreference('image', fallbackClick).then((res) => {
+        if (res.status === 'picked') handleInsertImageFromToolbar(res.file);
+      });
+    },
+    [handleInsertImageFromToolbar]
+  );
+  const handleTriggerOpenToolbarPdf = useCallback((fallbackClick: () => void) => {
+    void openDocumentWithFolderPreference('pdf', fallbackClick).then((res) => {
+      if (res.status === 'picked') setPendingPdfFile(res.file);
+    });
+  }, []);
+  const handleTriggerAddSidebarPdf = useCallback(
+    (fallbackClick: () => void) => {
+      void openDocumentWithFolderPreference('pdf', fallbackClick).then((res) => {
+        if (res.status === 'picked') handleAppendPdfFileFromSidebar(res.file);
+      });
+    },
+    [handleAppendPdfFileFromSidebar]
+  );
   const handleFinishImageEditing = useCallback(() => {
     setSelectedImageId(null);
     setActiveTool('fountain');
@@ -2264,7 +2317,7 @@ export default function App() {
       data-testid="vellum-app"
       data-active-tool={activeTool}
       data-active-notebook={activeNotebook.id}
-      className="h-screen w-screen flex flex-col overflow-hidden bg-[#eceef3] dark:bg-[#0a0c10] text-zinc-900 dark:text-zinc-100"
+      className="h-screen w-screen flex flex-col overflow-hidden bg-[#eaedf2] dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100"
     >
       <TopToolbar
         notebookTitle={activeNotebook.title}
@@ -2311,6 +2364,8 @@ export default function App() {
         onRedo={handleRedo}
         onInsertImageFile={handleInsertImageFromToolbar}
         onSelectPdfFile={handleSelectPdfFromToolbar}
+        onTriggerOpenImage={handleTriggerOpenToolbarImage}
+        onTriggerOpenPdf={handleTriggerOpenToolbarPdf}
         isImportingPdf={isImportingPdf}
         selectedImageId={selectedImageId}
         onFinishImageEditing={handleFinishImageEditing}
@@ -2342,6 +2397,7 @@ export default function App() {
           onSelectPage={handleSelectPageFromSidebar}
           onAddBlankPage={handleAddBlankPage}
           onAppendPdfFile={handleAppendPdfFileFromSidebar}
+          onTriggerAddPdf={handleTriggerAddSidebarPdf}
           onDuplicatePage={handleDuplicatePage}
           onDeletePage={handleDeletePage}
           onMovePage={handleMovePage}
@@ -2358,7 +2414,7 @@ export default function App() {
           onPointerCancel={handleViewportPointerUp}
           onDragOver={handleViewportDragOver}
           onDrop={handleViewportDrop}
-          className={`flex-1 overflow-auto vellum-scroll px-4 sm:px-8 py-6 sm:py-8 ${
+          className={`flex-1 overflow-auto vellum-scroll px-4 sm:px-8 py-5 sm:py-7 ${
             spacePanning ? 'cursor-grab active:cursor-grabbing' : ''
           }`}
         >
@@ -2370,7 +2426,7 @@ export default function App() {
               ref={(el) => {
                 pageRefs.current[page.id] = el;
               }}
-              className="mx-auto w-fit mb-10 last:mb-0"
+              className="mx-auto w-fit mb-8 last:mb-0"
             >
               <PageCanvas
                 page={page}
@@ -2496,7 +2552,7 @@ export default function App() {
       {importNotice && (
         <div
           role="alert"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-rose-950/95 text-rose-100 border border-rose-500/40 shadow-xl text-xs"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-4 py-2.5 rounded-xl bg-rose-950/95 text-rose-100 border border-rose-500/40 shadow-xl text-xs"
         >
           <span>{importNotice}</span>
           <button
@@ -2510,9 +2566,29 @@ export default function App() {
         </div>
       )}
 
+      {/* Non-intrusive Export Saved Confirmation */}
+      {exportNotice && !importNotice && !isImportingPdf && (
+        <div
+          role="status"
+          data-testid="export-saved-notice"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-slate-900/95 text-emerald-300 border border-emerald-500/40 shadow-xl text-xs font-medium max-w-[90vw]"
+        >
+          <FolderCheck className="w-4 h-4 shrink-0 text-emerald-400" />
+          <span className="truncate">{exportNotice}</span>
+          <button
+            type="button"
+            aria-label="Dismiss save notice"
+            onClick={() => setExportNotice(null)}
+            className="p-0.5 rounded hover:bg-white/10 text-emerald-200 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Non-intrusive Importing Pill */}
       {isImportingPdf && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/95 text-sky-300 border border-sky-500/40 shadow-xl text-xs font-medium">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/95 text-sky-300 border border-sky-500/40 shadow-xl text-xs font-medium">
           <FileUp className="w-3.5 h-3.5 animate-pulse" />
           <span>Importing PDF pages...</span>
         </div>
@@ -2616,17 +2692,30 @@ export default function App() {
           }
         }}
         onTriggerInsertImage={() => {
-          if (contextMenu) {
-            contextInsertPosRef.current = {
-              pageId: contextMenu.pageId,
-              x: contextMenu.pageX,
-              y: contextMenu.pageY,
-            };
-          }
-          contextImageInputRef.current?.click();
+          const targetPos = contextMenu
+            ? {
+                pageId: contextMenu.pageId,
+                x: contextMenu.pageX,
+                y: contextMenu.pageY,
+              }
+            : null;
+          contextInsertPosRef.current = targetPos;
+          void openDocumentWithFolderPreference('image', () => {
+            contextImageInputRef.current?.click();
+          }).then((res) => {
+            if (res.status === 'picked' && activeNotebook) {
+              const targetPid = targetPos?.pageId || activePageId || activeNotebook.pages[0]?.id;
+              if (targetPid) insertImageFileToPage(targetPid, res.file, targetPos?.x, targetPos?.y);
+              contextInsertPosRef.current = null;
+            }
+          });
         }}
         onTriggerImportPdf={() => {
-          contextPdfInputRef.current?.click();
+          void openDocumentWithFolderPreference('pdf', () => {
+            contextPdfInputRef.current?.click();
+          }).then((res) => {
+            if (res.status === 'picked') setPendingPdfFile(res.file);
+          });
         }}
         onEditText={(textId) => {
           setSelectedTextId(textId);

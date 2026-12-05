@@ -883,6 +883,35 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     return (
       <div className="flex flex-col items-center">
         <div
+          style={{ width: `${scaledW}px` }}
+          className="mb-1.5 px-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-500 tabular-nums select-none"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`font-mono font-medium ${
+                isActivePage
+                  ? 'text-sky-600 dark:text-sky-400'
+                  : 'text-zinc-400 dark:text-zinc-500'
+              }`}
+            >
+              {String(pageNumber).padStart(2, '0')}
+            </span>
+            {page.label && (
+              <>
+                <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">·</span>
+                <span className="truncate font-medium text-zinc-600 dark:text-zinc-300">
+                  {page.label}
+                </span>
+              </>
+            )}
+          </div>
+          {page.pdfRef && (
+            <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500 shrink-0">
+              PDF
+            </span>
+          )}
+        </div>
+        <div
           ref={surfaceRef}
           data-page-surface={page.id}
           data-testid={`page-canvas-${pageNumber}`}
@@ -904,8 +933,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           style={{ width: `${scaledW}px`, height: `${scaledH}px`, contain: 'layout style paint' }}
           className={`relative rounded-[8px] overflow-hidden ink-surface ${cursorClass} ${
             isActivePage
-              ? 'ring-1 ring-sky-500/75 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.65)]'
-              : 'ring-1 ring-zinc-300/70 dark:ring-white/[0.08] shadow-[0_16px_40px_-16px_rgba(0,0,0,0.45)]'
+              ? 'ring-1 ring-sky-500/45 shadow-[0_14px_40px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_24px_60px_-16px_rgba(0,0,0,0.72)]'
+              : 'ring-1 ring-zinc-300/75 dark:ring-white/[0.08] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.14)] dark:shadow-[0_16px_42px_-16px_rgba(0,0,0,0.52)]'
           } ${isDragOver ? 'ring-2 ring-emerald-400' : ''}`}
         >
           {/* 1. Background Template & PDF Layer */}

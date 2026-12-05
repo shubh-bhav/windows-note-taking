@@ -3,6 +3,15 @@ import {
   NotebookBackupPayload,
   PdfAssetRecord,
 } from '../types/notebook';
+import {
+  ExportKind,
+  FilePickerAcceptType,
+  OpenDocumentKind,
+  buildFilePickerTypes,
+  resolveExportStrategy,
+  resolveOpenStrategy,
+  sanitizeExportFilename,
+} from './fileDialogRouting';
 
 export interface VellumDesktopBridge {
   isDesktop: true;
@@ -17,6 +26,23 @@ export interface VellumDesktopBridge {
   getPdfAsset: (id: string) => Promise<{ id: string; name: string; data: Uint8Array } | undefined>;
   getMeta: <T = unknown>(key: string) => Promise<T | undefined>;
   setMeta: <T = unknown>(key: string, value: T) => Promise<void>;
+  saveExportFile?: (payload: {
+    kind: ExportKind;
+    suggestedName: string;
+    data: Uint8Array | string;
+  }) => Promise<{ canceled: boolean; filePath: string | null }>;
+  openDocumentFile?: (payload: {
+    kind: OpenDocumentKind;
+  }) => Promise<
+    | { canceled: true }
+    | {
+        canceled: false;
+        filePath: string;
+        name: string;
+        mimeType: string;
+        data: Uint8Array;
+      }
+  >;
 }
 
 declare global {
@@ -26,6 +52,18 @@ declare global {
       id?: string;
       mode?: 'read' | 'readwrite';
     }) => Promise<FileSystemDirectoryHandle>;
+    showSaveFilePicker?: (options?: {
+      suggestedName?: string;
+      startIn?: FileSystemHandle | string;
+      types?: FilePickerAcceptType[];
+      excludeAcceptAllOption?: boolean;
+    }) => Promise<FileSystemFileHandle>;
+    showOpenFilePicker?: (options?: {
+      multiple?: boolean;
+      startIn?: FileSystemHandle | string;
+      types?: FilePickerAcceptType[];
+      excludeAcceptAllOption?: boolean;
+    }) => Promise<FileSystemFileHandle[]>;
   }
 }
 
@@ -588,6 +626,174 @@ export async function openActiveStorageFolder(): Promise<void> {
   if (typeof window !== 'undefined' && window.vellumDesktop) {
     await window.vellumDesktop.openStorageFolder();
   }
+}
+
+export function downloadBlob(blob: Blob, filename: string): void {
+  if (typeof document === 'undefined') return;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export interface FolderExportResult {
+  canceled: boolean;
+  method: 'electron-dialog' | 'browser-fs-picker' | 'browser-download';
+  savedLabel: string | null;
+}
+
+function toPlainArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  return copy;
+}
+
+export async function exportWithFolderPreference(options: {
+  kind: ExportKind;
+  suggestedTitle: string;
+  buildPayload: () => Promise<{ data: Uint8Array | string; mimeType: string }>;
+}): Promise<FolderExportResult> {
+  const ext = options.kind === 'pdf' ? '.pdf' : '.note';
+  const safeName = sanitizeExportFilename(options.suggestedTitle, ext);
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const strategy = resolveExportStrategy({
+    hasDesktopBridge: Boolean(
+      typeof window !== 'undefined' && window.vellumDesktop?.saveExportFile
+    ),
+    hasSavePicker:
+      typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function',
+    isInIframe,
+    hasBrowserFolder: Boolean(activeBrowserFolderHandle),
+  });
+
+  if (strategy === 'browser-fs-picker' && activeBrowserFolderHandle && window.showSaveFilePicker) {
+    let fileHandle: FileSystemFileHandle | null = null;
+    try {
+      // Request Save File Picker synchronously inside user gesture before any long export work
+      fileHandle = await window.showSaveFilePicker({
+        suggestedName: safeName,
+        startIn: activeBrowserFolderHandle,
+        types: buildFilePickerTypes(options.kind),
+        excludeAcceptAllOption: false,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { canceled: true, method: 'browser-fs-picker', savedLabel: null };
+      }
+      fileHandle = null;
+    }
+
+    if (fileHandle) {
+      const payload = await options.buildPayload();
+      const writable = await fileHandle.createWritable();
+      try {
+        const writeBody =
+          typeof payload.data === 'string'
+            ? payload.data
+            : toPlainArrayBuffer(payload.data);
+        await writable.write(writeBody);
+      } finally {
+        await writable.close();
+      }
+      return {
+        canceled: false,
+        method: 'browser-fs-picker',
+        savedLabel: fileHandle.name || safeName,
+      };
+    }
+  }
+
+  const payload = await options.buildPayload();
+
+  if (strategy === 'electron-dialog' && window.vellumDesktop?.saveExportFile) {
+    const res = await window.vellumDesktop.saveExportFile({
+      kind: options.kind,
+      suggestedName: safeName,
+      data: payload.data,
+    });
+    if (res.canceled) {
+      return { canceled: true, method: 'electron-dialog', savedLabel: null };
+    }
+    return {
+      canceled: false,
+      method: 'electron-dialog',
+      savedLabel: res.filePath || safeName,
+    };
+  }
+
+  const blob =
+    typeof payload.data === 'string'
+      ? new Blob([payload.data], { type: payload.mimeType })
+      : new Blob([toPlainArrayBuffer(payload.data)], { type: payload.mimeType });
+  downloadBlob(blob, safeName);
+  return {
+    canceled: false,
+    method: 'browser-download',
+    savedLabel: safeName,
+  };
+}
+
+export type PickDocumentResult =
+  | { status: 'picked'; file: File }
+  | { status: 'canceled' }
+  | { status: 'fallback-input' };
+
+export async function openDocumentWithFolderPreference(
+  kind: OpenDocumentKind,
+  onFallbackInput: () => void
+): Promise<PickDocumentResult> {
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const strategy = resolveOpenStrategy({
+    hasDesktopBridge: Boolean(
+      typeof window !== 'undefined' && window.vellumDesktop?.openDocumentFile
+    ),
+    hasOpenPicker:
+      typeof window !== 'undefined' && typeof window.showOpenFilePicker === 'function',
+    isInIframe,
+    hasBrowserFolder: Boolean(activeBrowserFolderHandle),
+  });
+
+  if (strategy === 'fallback-input') {
+    onFallbackInput();
+    return { status: 'fallback-input' };
+  }
+
+  if (strategy === 'browser-fs-picker' && activeBrowserFolderHandle && window.showOpenFilePicker) {
+    try {
+      const [fileHandle] = await window.showOpenFilePicker({
+        multiple: false,
+        startIn: activeBrowserFolderHandle,
+        types: buildFilePickerTypes(kind),
+        excludeAcceptAllOption: false,
+      });
+      if (!fileHandle) return { status: 'canceled' };
+      const file = await fileHandle.getFile();
+      return { status: 'picked', file };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { status: 'canceled' };
+      }
+      onFallbackInput();
+      return { status: 'fallback-input' };
+    }
+  }
+
+  if (strategy === 'electron-dialog' && window.vellumDesktop?.openDocumentFile) {
+    const res = await window.vellumDesktop.openDocumentFile({ kind });
+    if (res.canceled) {
+      return { status: 'canceled' };
+    }
+    const bytesCopy = res.data.slice();
+    const file = new File([bytesCopy.buffer], res.name, { type: res.mimeType });
+    return { status: 'picked', file };
+  }
+
+  onFallbackInput();
+  return { status: 'fallback-input' };
 }
 
 export function arrayBufferToBase64(buffer: ArrayBuffer): string {
