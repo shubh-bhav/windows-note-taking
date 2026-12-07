@@ -14,7 +14,12 @@ const {
 const APP_SCHEME = 'app';
 const APP_HOST = 'vellum-note';
 const DIST_DIR = path.join(__dirname, '..', 'dist');
-const ICON_PATH = path.join(__dirname, '..', 'public', 'pwa-512x512.png');
+const ICON_PATH = path.join(
+  __dirname,
+  '..',
+  'public',
+  process.platform === 'win32' ? 'win-icon.ico' : 'pwa-512x512.png'
+);
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
 
 protocol.registerSchemesAsPrivileged([
@@ -30,9 +35,9 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-app.setName('Vellum Note');
+app.setName('Lekhan');
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.vellumnote.app');
+  app.setAppUserModelId('com.lekhan.app');
 }
 
 let mainWindow = null;
@@ -43,8 +48,8 @@ function createMainWindow() {
     height: 860,
     minWidth: 720,
     minHeight: 540,
-    title: 'Vellum Note',
-    backgroundColor: '#0a0c10',
+    title: 'Lekhan',
+    backgroundColor: '#110d08',
     autoHideMenuBar: true,
     icon: ICON_PATH,
     webPreferences: {
@@ -132,7 +137,7 @@ if (!gotSingleInstanceLock) {
     ipcMain.handle('vellum:storage:chooseFolder', async () => {
       const targetWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : BrowserWindow.getFocusedWindow();
       const result = await dialog.showOpenDialog(targetWin || undefined, {
-        title: 'Choose Vellum Note Storage Folder',
+        title: 'Choose Lekhan Storage Folder',
         buttonLabel: 'Use This Folder',
         defaultPath: resolveInitialDialogDir(customFolderPath, app.getPath('documents')),
         properties: ['openDirectory', 'createDirectory'],
@@ -195,7 +200,7 @@ if (!gotSingleInstanceLock) {
         filters:
           payload.kind === 'pdf'
             ? [{ name: 'PDF Document', extensions: ['pdf'] }]
-            : [{ name: 'Vellum Note Backup', extensions: ['note', 'json'] }],
+            : [{ name: 'Lekhan Backup', extensions: ['note', 'json'] }],
       });
 
       if (result.canceled || !result.filePath) {
@@ -220,7 +225,7 @@ if (!gotSingleInstanceLock) {
         kind === 'pdf'
           ? [{ name: 'PDF Documents', extensions: ['pdf'] }]
           : kind === 'note'
-            ? [{ name: 'Vellum Note Backups', extensions: ['note', 'json'] }]
+            ? [{ name: 'Lekhan Backups', extensions: ['note', 'json'] }]
             : [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }];
       const title =
         kind === 'pdf'

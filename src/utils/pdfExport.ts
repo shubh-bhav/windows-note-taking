@@ -96,8 +96,8 @@ export async function exportNotebookToPdf(
   assetLookup?: (id: string) => Promise<ArrayBuffer | undefined>
 ): Promise<Uint8Array> {
   const outPdf = await PDFDocument.create();
-  outPdf.setTitle(notebook.title || 'Vellum Note');
-  outPdf.setCreator('Vellum Note Vector Studio');
+  outPdf.setTitle(notebook.title || 'Lekhan');
+  outPdf.setCreator('Lekhan Vector Studio');
   const helveticaFont = await outPdf.embedFont(StandardFonts.Helvetica);
 
   const sourcePdfCache = new Map<string, PDFDocument>();

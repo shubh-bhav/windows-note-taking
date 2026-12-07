@@ -1,17 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0b1120" />
-      <stop offset="100%" stop-color="#172554" />
+      <stop offset="0%" stop-color="#22170d" />
+      <stop offset="100%" stop-color="#0d0804" />
     </linearGradient>
-    <linearGradient id="nib" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#38bdf8" />
-      <stop offset="100%" stop-color="#22d3ee" />
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f7dca8" />
+      <stop offset="50%" stop-color="#b87c3e" />
+      <stop offset="100%" stop-color="#f3cf90" />
+    </linearGradient>
+    <linearGradient id="goldNib" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#fff0c8" />
+      <stop offset="48%" stop-color="#eab354" />
+      <stop offset="100%" stop-color="#9e5c1b" />
+    </linearGradient>
+    <linearGradient id="pageFold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fffaf0" />
+      <stop offset="100%" stop-color="#d7c29f" />
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)" />
-  <path d="M128 368 Q192 332 256 368 T384 352" fill="none" stroke="#fde047" stroke-width="20" stroke-linecap="round" opacity="0.88" />
-  <path d="M328 112 L396 180 L236 340 L152 356 L168 272 Z" fill="url(#nib)" />
-  <circle cx="268" cy="240" r="18" fill="#0b1120" />
-  <line x1="160" y1="348" x2="255" y2="253" stroke="#0b1120" stroke-width="10" stroke-linecap="round" />
+  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#bg)" stroke="url(#rim)" stroke-width="10" />
+  <!-- Sculpted ivory vellum page fold -->
+  <path d="M84 238 C118 228 142 212 162 194 C180 264 190 326 168 416 C126 364 98 308 84 238 Z" fill="url(#pageFold)" opacity="0.96" />
+  <path d="M168 416 C222 332 292 316 390 384 C324 434 238 430 168 416 Z" fill="url(#pageFold)" opacity="0.9" />
+  <!-- Flowing golden calligraphic flourish -->
+  <path d="M366 112 C452 104 456 206 394 246 C348 276 322 308 352 336 C374 354 402 332 390 310 C380 292 350 298 344 316" fill="none" stroke="url(#goldNib)" stroke-width="20" stroke-linecap="round" />
+  <!-- Burnished gold fountain pen nib -->
+  <path d="M366 112 L252 184 L212 288 L260 336 L342 268 Z" fill="url(#goldNib)" />
+  <line x1="362" y1="116" x2="296" y2="202" stroke="#181008" stroke-width="8" stroke-linecap="round" />
+  <circle cx="290" cy="210" r="14" fill="#181008" />
+  <rect x="192" y="294" width="84" height="22" rx="10" transform="rotate(45 234 305)" fill="url(#goldNib)" />
 </svg>

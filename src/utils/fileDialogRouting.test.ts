@@ -11,7 +11,7 @@ describe('fileDialogRouting', () => {
   it('sanitizes notebook titles into safe export filenames with enforced extension', () => {
     assert.equal(sanitizeExportFilename('Physics: Lecture 04?', '.pdf'), 'Physics_ Lecture 04_.pdf');
     assert.equal(sanitizeExportFilename('  My Notes.pdf  ', '.pdf'), 'My Notes.pdf');
-    assert.equal(sanitizeExportFilename('   ', '.pdf'), 'vellum-note.pdf');
+    assert.equal(sanitizeExportFilename('   ', '.pdf'), 'lekhan.pdf');
     assert.equal(sanitizeExportFilename('   ', '.note'), 'notebook.note');
     assert.equal(sanitizeExportFilename('Backup/2026\\Term 1', '.note'), 'Backup_2026_Term 1.note');
   });

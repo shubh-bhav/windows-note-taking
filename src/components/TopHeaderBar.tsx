@@ -12,6 +12,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { StudioThemeId } from '../types/notebook';
+import { LekhanLogo, LekhanWordmark } from './LekhanLogo';
 import { StudioThemePicker } from './StudioThemePicker';
 
 interface TopHeaderBarProps {
@@ -108,9 +109,8 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
         </button>
 
         <div className="hidden md:flex items-center gap-2 pl-1 min-w-0">
-          <span className="font-display text-sm font-bold tracking-tight text-zinc-900 dark:text-zinc-100 whitespace-nowrap shrink-0">
-            Vellum
-          </span>
+          <LekhanLogo size={22} />
+          <LekhanWordmark className="text-[17px] font-bold leading-none text-zinc-900 dark:text-zinc-100 shrink-0" />
           <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700 select-none">
             /
           </span>

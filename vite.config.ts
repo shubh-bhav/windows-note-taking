@@ -15,15 +15,15 @@ export default defineConfig(() => {
       !isElectronBuild &&
         VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['apple-touch-icon.png', 'icon.svg'],
+        includeAssets: ['apple-touch-icon.png', 'icon.svg', 'favicon.ico'],
         manifest: {
           id: '/',
-          name: 'Vellum Note',
-          short_name: 'VellumNote',
+          name: 'Lekhan',
+          short_name: 'Lekhan',
           description:
-            'Vector handwriting, stylus ink, and PDF annotation studio with offline storage.',
-          theme_color: '#0b0f17',
-          background_color: '#0b0f17',
+            'Lekhan is a vector handwriting, stylus ink, and PDF annotation studio with offline storage.',
+          theme_color: '#110d08',
+          background_color: '#110d08',
           display: 'standalone',
           start_url: '/',
           scope: '/',

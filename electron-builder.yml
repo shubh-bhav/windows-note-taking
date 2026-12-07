@@ -1,10 +1,11 @@
-appId: com.vellumnote.app
-productName: Vellum Note
+appId: com.lekhan.app
+productName: Lekhan
 directories:
   output: release
 files:
   - dist/**/*
   - electron/**/*
+  - public/win-icon.ico
   - public/pwa-512x512.png
   - package.json
 asar: true
@@ -14,12 +15,12 @@ win:
     - target: nsis
       arch:
         - x64
-  icon: public/pwa-512x512.png
-  artifactName: Vellum-Note-Setup.exe
+  icon: public/win-icon.ico
+  artifactName: Lekhan-Setup.exe
 nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Vellum Note
+  shortcutName: Lekhan

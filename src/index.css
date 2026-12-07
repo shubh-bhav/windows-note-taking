@@ -5,7 +5,8 @@
   :root,
   :root[data-studio-theme='amber-ember'] {
     color-scheme: light;
-    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-brand: 'Fraunces', Georgia, serif;
+    --font-display: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
@@ -283,6 +284,11 @@
   h3,
   .font-display {
     font-family: var(--font-display);
+  }
+
+  .font-brand {
+    font-family: var(--font-brand);
+    font-variation-settings: 'SOFT' 100, 'WONK' 1;
   }
 
   .font-mono,

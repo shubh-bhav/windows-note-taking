@@ -15,7 +15,6 @@ import {
   LayoutList,
   LayoutTemplate,
   MoreVertical,
-  NotebookPen,
   Palette,
   Pencil,
   Plus,
@@ -57,6 +56,7 @@ import {
   getPresetById,
 } from '../utils/pageSizes';
 import { StorageLocationStatus, openDocumentWithFolderPreference } from '../utils/storage';
+import { LekhanLogo, LekhanWordmark } from './LekhanLogo';
 import { NotebookCoverArt } from './NotebookCoverArt';
 import { StudioSelect, StudioSelectOption } from './StudioSelect';
 import { StudioThemePicker } from './StudioThemePicker';
@@ -422,15 +422,13 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
       {/* Left Navigation & Folders Rail */}
       <aside className="w-full md:w-[272px] shrink-0 bg-[var(--studio-sidebar)] border-b md:border-b-0 md:border-r border-[var(--studio-border)] flex flex-col max-h-[36vh] md:max-h-full overflow-hidden">
         <div className="px-5 py-4 border-b border-[var(--studio-border)] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[var(--studio-accent-soft)] border border-[var(--studio-accent-ring)] flex items-center justify-center shrink-0">
-              <NotebookPen className="w-4 h-4 text-[var(--studio-accent-text)]" />
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <LekhanLogo size={38} />
             <div className="min-w-0">
-              <h2 className="font-display text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100 truncate">
-                Vellum Note
+              <h2 className="leading-none truncate">
+                <LekhanWordmark className="text-[22px] font-bold text-zinc-900 dark:text-zinc-50" />
               </h2>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+              <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
                 {notebooks.length} {notebooks.length === 1 ? 'notebook' : 'notebooks'}
               </p>
             </div>

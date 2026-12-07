@@ -2208,7 +2208,7 @@ export default function App() {
       try {
         const result = await exportWithFolderPreference({
           kind: 'pdf',
-          suggestedTitle: nb.title || 'vellum-note',
+          suggestedTitle: nb.title || 'lekhan',
           buildPayload: async () => ({
             data: await exportNotebookToPdf(nb, pageIds),
             mimeType: 'application/pdf',

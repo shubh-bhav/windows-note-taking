@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="public/pwa-512x512.png" alt="Vellum Note icon" width="80" height="80" />
+<img src="public/pwa-512x512.png" alt="Lekhan logo" width="88" height="88" />
 
-# Vellum Note
+# Lekhan
 
 **A tactile bookshelf notebook library, vector handwriting studio, and PDF annotation workspace for Windows desktops, graphics tablets, and offline PWAs.**
 
-[![Windows Installer](https://img.shields.io/badge/Windows-Vellum--Note--Setup.exe-0078D4?style=flat-square&logo=windows)](.github/workflows/build-windows-exe.yml)
+[![Windows Installer](https://img.shields.io/badge/Windows-Lekhan--Setup.exe-0078D4?style=flat-square&logo=windows)](.github/workflows/build-windows-exe.yml)
 [![React 19](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white)](tsconfig.json)
 [![Electron](https://img.shields.io/badge/Electron-Desktop-47848F?style=flat-square&logo=electron&logoColor=white)](electron/main.cjs)
@@ -14,7 +14,7 @@
 
 <br />
 
-<img src="docs/screenshots/dashboard-dark.png" alt="Vellum Note Full-Screen Bookshelf Dashboard in Dark Mode" width="100%" />
+<img src="docs/screenshots/dashboard-dark.png" alt="Lekhan Full-Screen Bookshelf Dashboard in Dark Mode" width="100%" />
 
 <sub><strong>Full-Screen Bookshelf Dashboard (Dark Mode)</strong> — Launches directly into your hardcover notebook shelves with folder filters, search, storage controls, and sculpted 3D walnut planks.</sub>
 
@@ -67,7 +67,7 @@
 
 ## Layout & Workspace Design
 
-Vellum Note opens straight into a distraction-free **Bookshelf Dashboard** designed for Windows desktops and pen tablets, then transitions smoothly into a precision **Writing Studio**:
+Lekhan opens straight into a distraction-free **Bookshelf Dashboard** designed for Windows desktops and pen tablets, then transitions smoothly into a precision **Writing Studio**:
 
 1. **Bookshelf Dashboard (Startup View):**
    - **Left Navigation Rail:** Instant filters for **All Notebooks**, **Starred**, and **PDF Notebooks**, user-created **Folders** with item counts, and the **Storage & Backups** card (`Choose Folder`, `Export .note`, `Import .note`).
@@ -107,28 +107,28 @@ Vellum Note opens straight into a distraction-free **Bookshelf Dashboard** desig
 - **7 Page Sizes & Orientations:** **US Letter**, **A4 Standard**, **A5 Compact**, **US Legal**, **A3 Large**, **16:9 Slide**, and **Square 1:1** in **Portrait** or **Landscape**.
 - **5 Page Templates & Any Paper Color:** **Blank**, **Ruled**, **Grid**, **Dotted**, and proportional **Cornell** layouts on **Pitch Black**, **Dark Slate**, **Warm Paper**, **Pure White**, or any custom hex color with contrast-aware ruling lines.
 - **Multi-Page PDF Import & Vector Export:** Import PDFs as new notebooks or append to existing ones (`pdfjs-dist`), insert/crop/resize images, and export single pages, selected pages, or full notebooks as crisp vector PDFs (`pdf-lib`).
-- **Custom Storage Folder & `.note` Backups:** Select any local folder on Windows (e.g. `D:\VellumNotes`) to auto-save notebooks (`notebooks/` + `pdf-assets/`), fall back seamlessly to offline IndexedDB, or export/import portable `.note` backup bundles.
+- **Custom Storage Folder & `.note` Backups:** Select any local folder on Windows (e.g. `D:\LekhanNotes`) to auto-save notebooks (`notebooks/` + `pdf-assets/`), fall back seamlessly to offline IndexedDB, or export/import portable `.note` backup bundles.
 
 ---
 
 ## Windows Desktop Installer (`.exe`)
 
-This repository includes an Electron desktop wrapper (`electron/`) and an automated GitHub Actions workflow (`.github/workflows/build-windows-exe.yml`) that compiles **`Vellum-Note-Setup.exe`** using `electron-builder`.
+This repository includes an Electron desktop wrapper (`electron/`) and an automated GitHub Actions workflow (`.github/workflows/build-windows-exe.yml`) that compiles **`Lekhan-Setup.exe`** using `electron-builder`.
 
 ### Downloading the Installer from GitHub Actions
 1. Push your changes to `main` (or trigger manually under **Actions → Build Windows Installer (.exe) → Run workflow**).
 2. Open the completed workflow run in the **Actions** tab.
-3. Download **`Vellum-Note-Windows-Installer`** under **Artifacts** and extract **`Vellum-Note-Setup.exe`**.
+3. Download **`Lekhan-Windows-Installer`** under **Artifacts** and extract **`Lekhan-Setup.exe`**.
 
 ### Updating an Existing Installation
-- Run the newer `Vellum-Note-Setup.exe` directly over your existing installation—your notebooks remain safe in local app storage and in any custom **Storage Folder** you configured.
+- Run the newer `Lekhan-Setup.exe` directly over your existing installation—your notebooks remain safe in local app storage and in any custom **Storage Folder** you configured.
 - **Windows SmartScreen:** Because community builds are unsigned, click **More info → Run anyway** on first launch if Windows prompts *"Windows protected your PC"*.
 
 ---
 
 ## Using on Tablets (Offline PWA)
 
-Vellum Note also runs as an installable, offline-capable **Progressive Web App (PWA)** in **Google Chrome** or **Microsoft Edge**:
+Lekhan also runs as an installable, offline-capable **Progressive Web App (PWA)** in **Google Chrome** or **Microsoft Edge**:
 - Open the web app on your tablet and choose **Install app** / **Add to Home screen**.
 - Use **Pan & Select (`V`)** for smooth touch scrolling and move notebooks between desktop and tablet via **Export `.note` / Import `.note`**.
 
@@ -184,7 +184,7 @@ Open `http://localhost:3000` in Chrome or Edge.
 | `npm run build` | Build the production web bundle into `dist/` |
 | `npm run preview` | Preview the production web build locally |
 | `npm run electron:build` | Build the desktop renderer bundle for Electron |
-| `npm run electron:dist:win` | Build `release/Vellum-Note-Setup.exe` (Windows x64 NSIS installer) |
+| `npm run electron:dist:win` | Build `release/Lekhan-Setup.exe` (Windows x64 NSIS installer) |
 | `npm run clean` | Remove `dist/` and `release/` build artifacts |
 | `npx tsx --test src/engine/*.test.ts src/utils/*.test.ts electron/*.test.ts` | Run the unit test suite for ink engine, bookshelf, themes, clipboard, PDF, and desktop storage |
 
@@ -193,20 +193,20 @@ Open `http://localhost:3000` in Chrome or Edge.
 ## Project Structure
 
 ```text
-├── .github/workflows/       # GitHub Actions workflow building Vellum-Note-Setup.exe
+├── .github/workflows/       # GitHub Actions workflow building Lekhan-Setup.exe
 ├── docs/screenshots/        # README showcase screenshots
 ├── electron/                # Electron main process, sandboxed preload bridge, disk storage manager & tests
-├── public/                  # App icons & PWA manifest assets
+├── public/                  # App icons (win-icon.ico, SVG, PWA PNGs)
 ├── src/
-│   ├── components/          # Bookshelf dashboard, cover art, studio theme picker, floating dock,
-│   │                        # page canvas, sidebar, grid overview, lasso overlay & context menu
+│   ├── components/          # Lekhan logo/wordmark, bookshelf dashboard, cover art, studio theme picker,
+│   │                        # floating dock, page canvas, sidebar, grid overview, lasso & context menu
 │   ├── engine/              # Vector ink smoothing, pressure curves, shape recognition & unit tests
 │   ├── hooks/               # PWA install & service-worker update hooks
 │   ├── types/               # TypeScript models for notebooks, folders, covers, themes, pages & strokes
 │   ├── utils/               # Bookshelf helpers, studio themes, page sizes, pen presets,
 │   │                        # lasso clipboard, storage adapter, PDF import/export & tests
 │   ├── App.tsx              # Main studio workspace and application state
-│   ├── index.css            # Tailwind CSS v4 + studio theme & 3D bookshelf CSS variables
+│   ├── index.css            # Tailwind CSS v4 + Fraunces brand font, studio themes & 3D shelf tokens
 │   └── main.tsx             # React entry point
 ├── electron-builder.yml     # Windows NSIS installer configuration
 ├── index.html

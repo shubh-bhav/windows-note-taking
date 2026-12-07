@@ -23,7 +23,7 @@ export function sanitizeExportFilename(rawName: string, expectedExt: '.pdf' | '.
     .replace(/^[.\s]+|[.\s]+$/g, '')
     .slice(0, 120);
 
-  const stem = cleaned || (expectedExt === '.pdf' ? 'vellum-note' : 'notebook');
+  const stem = cleaned || (expectedExt === '.pdf' ? 'lekhan' : 'notebook');
   return `${stem}${expectedExt}`;
 }
 
@@ -39,7 +39,7 @@ export function buildFilePickerTypes(kind: OpenDocumentKind): FilePickerAcceptTy
   if (kind === 'note') {
     return [
       {
-        description: 'Vellum Note Backup',
+        description: 'Lekhan Backup',
         accept: { 'application/json': ['.note', '.json'] },
       },
     ];

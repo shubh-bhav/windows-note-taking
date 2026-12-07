@@ -31,10 +31,10 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run electron:dist:win
 
-      - name: Upload Vellum-Note-Setup.exe
+      - name: Upload Lekhan-Setup.exe
         uses: actions/upload-artifact@v5
         with:
-          name: Vellum-Note-Windows-Installer
-          path: release/Vellum-Note-Setup.exe
+          name: Lekhan-Windows-Installer
+          path: release/Lekhan-Setup.exe
           if-no-files-found: error
           retention-days: 90

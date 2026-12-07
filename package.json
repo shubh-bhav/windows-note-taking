@@ -1,9 +1,9 @@
 {
-  "name": "vellum-note",
+  "name": "lekhan",
   "private": true,
   "version": "1.0.0",
-  "description": "Vector handwriting, stylus ink, and PDF annotation studio.",
-  "author": "Vellum Note",
+  "description": "Lekhan — Vector handwriting, stylus ink, and PDF annotation studio.",
+  "author": "Lekhan",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
