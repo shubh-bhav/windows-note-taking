@@ -89,8 +89,8 @@ const GridOverviewCard: React.FC<GridOverviewCardProps> = React.memo(
         data-grid-page-id={page.id}
         className={`group flex flex-col rounded-xl p-2.5 border transition-colors ${
           isActive
-            ? 'bg-sky-500/10 border-sky-500/70'
-            : 'bg-white dark:bg-[#141821] border-zinc-200/85 dark:border-white/[0.08] hover:border-zinc-300 dark:hover:border-white/[0.18]'
+            ? 'bg-[var(--studio-accent-soft)] border-[var(--studio-accent-ring)]'
+            : 'bg-[var(--studio-card)] border-[var(--studio-border)] hover:border-zinc-400/50 dark:hover:border-white/[0.18]'
         }`}
       >
         <button
@@ -178,7 +178,7 @@ const GridOverviewCard: React.FC<GridOverviewCardProps> = React.memo(
             {page.pdfRef && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="font-medium text-sky-600 dark:text-sky-400">PDF</span>
+                <span className="font-medium text-[var(--studio-accent-text)]">PDF</span>
               </>
             )}
           </div>
@@ -331,9 +331,9 @@ export const PageGridOverviewModal: React.FC<PageGridOverviewModalProps> = ({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/60"
     >
-      <div className="w-full max-w-6xl h-[84vh] flex flex-col rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-[#f8f9fb] dark:bg-[#0e1117] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-6xl h-[84vh] flex flex-col rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-surround)] shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-zinc-200/85 dark:border-white/[0.07] bg-white dark:bg-[#11151d] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 shrink-0">
+        <div className="px-5 py-4 border-b border-[var(--studio-border)] bg-[var(--studio-panel)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h2
               id="page-grid-overview-title"
@@ -419,7 +419,7 @@ export const PageGridOverviewModal: React.FC<PageGridOverviewModalProps> = ({
               type="button"
               data-testid="grid-add-page"
               onClick={onAddBlankPage}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <FilePlus2 className="w-3.5 h-3.5" />
               <span>Add Page</span>
@@ -456,7 +456,7 @@ export const PageGridOverviewModal: React.FC<PageGridOverviewModalProps> = ({
                   setQuery('');
                   setFilter('all');
                 }}
-                className="mt-4 px-3.5 py-2 rounded-lg bg-zinc-900 dark:bg-sky-500 text-white dark:text-slate-950 text-xs font-semibold whitespace-nowrap"
+                className="mt-4 px-3.5 py-2 rounded-lg bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold whitespace-nowrap"
               >
                 Clear Filters
               </button>

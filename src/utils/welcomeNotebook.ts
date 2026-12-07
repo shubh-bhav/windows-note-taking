@@ -227,6 +227,8 @@ export function createWelcomeNotebook(): Notebook {
     updatedAt: now,
     defaultTemplate: 'dotted',
     defaultTheme: 'pitch-black',
+    coverId: 'midnight-indigo',
+    starred: true,
     pages: [
       {
         id: 'page-welcome-1',
@@ -301,7 +303,9 @@ export function createBlankNotebook(
   template: Notebook['defaultTemplate'] = 'dotted',
   theme: Notebook['defaultTheme'] = 'pitch-black',
   customBgColor?: string,
-  pageSize?: { width: number; height: number }
+  pageSize?: { width: number; height: number },
+  coverId?: Notebook['coverId'],
+  folderId?: string | null
 ): Notebook {
   const now = Date.now();
   const pageWidth = pageSize?.width ?? STANDARD_PAGE_WIDTH;
@@ -316,6 +320,8 @@ export function createBlankNotebook(
     defaultCustomBgColor: customBgColor,
     defaultPageWidth: pageWidth,
     defaultPageHeight: pageHeight,
+    coverId,
+    folderId: folderId ?? null,
     pages: [
       {
         id: `page-${now.toString(36)}-1`,

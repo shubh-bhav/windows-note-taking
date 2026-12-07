@@ -4,6 +4,30 @@ export type EraserMode = 'stroke' | 'precision';
 export type PageTemplate = 'blank' | 'ruled' | 'grid' | 'dotted' | 'cornell';
 export type PageTheme = 'pitch-black' | 'dark-slate' | 'warm-paper' | 'pure-white' | 'custom';
 export type ShapeKind = 'line' | 'arrow' | 'rectangle' | 'circle' | 'triangle';
+export type DockAnchor = 'bottom' | 'top' | 'left';
+export type StudioThemeId =
+  | 'amber-ember'
+  | 'terracotta-clay'
+  | 'bronze-patina'
+  | 'olive-grove'
+  | 'copper-forge'
+  | 'espresso-roast';
+export type NotebookCoverId =
+  | 'midnight-indigo'
+  | 'obsidian-linen'
+  | 'warm-sand'
+  | 'sage-cloth'
+  | 'terracotta-clay'
+  | 'cobalt-grid'
+  | 'amber-folio'
+  | 'plum-velvet';
+
+export interface NotebookFolder {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: number;
+}
 
 export interface StrokePoint {
   x: number;
@@ -94,6 +118,9 @@ export interface Notebook {
   defaultCustomBgColor?: string;
   defaultPageWidth?: number;
   defaultPageHeight?: number;
+  coverId?: NotebookCoverId;
+  folderId?: string | null;
+  starred?: boolean;
   pages: NotePage[];
 }
 

@@ -13,17 +13,21 @@ import {
   Vec2,
 } from './engine/inkEngine';
 import { CanvasContextMenu, ContextMenuState, QuickPasteDialog } from './components/CanvasContextMenu';
-import { NotebookDrawer } from './components/NotebookDrawer';
+import { BookshelfLibraryModal } from './components/BookshelfLibraryModal';
+import { DockPopoverKind, FloatingToolDock } from './components/FloatingToolDock';
 import { PageCanvas } from './components/PageCanvas';
 import { PageGridOverviewModal } from './components/PageGridOverviewModal';
 import { PageSidebar } from './components/PageSidebar';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { ShortcutsModal } from './components/ShortcutsModal';
-import { TopToolbar } from './components/TopToolbar';
+import { TopHeaderBar } from './components/TopHeaderBar';
 import {
+  DockAnchor,
   EraserMode,
   Notebook,
   NotebookBackupPayload,
+  NotebookCoverId,
+  NotebookFolder,
   NotePage,
   PageImage,
   PageTemplate,
@@ -33,6 +37,7 @@ import {
   STANDARD_PAGE_HEIGHT,
   STANDARD_PAGE_WIDTH,
   Stroke,
+  StudioThemeId,
   ToolKind,
 } from './types/notebook';
 import { exportNotebookToPdf } from './utils/pdfExport';
@@ -72,10 +77,13 @@ import {
   SidebarViewMode,
   setThumbnailQueuePaused,
 } from './utils/thumbnailCache';
+import { createNotebookFolder, normalizeFolders } from './utils/bookshelf';
+import { DEFAULT_STUDIO_THEME, normalizeStudioThemeId } from './utils/studioThemes';
 import { createBlankNotebook, createWelcomeNotebook } from './utils/welcomeNotebook';
 
 export default function App() {
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [folders, setFolders] = useState<NotebookFolder[]>([]);
   const [activeNotebookId, setActiveNotebookId] = useState<string>('');
   const [activePageId, setActivePageId] = useState<string>('');
   const [isLoaded, setIsLoaded] = useState(false);
@@ -100,11 +108,13 @@ export default function App() {
 
   // UI & Viewport state
   const [uiDark, setUiDark] = useState<boolean>(true);
+  const [studioTheme, setStudioTheme] = useState<StudioThemeId>(DEFAULT_STUDIO_THEME);
+  const [themePopoverOpen, setThemePopoverOpen] = useState<boolean>(false);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true
   );
   const [applyTemplateGlobally, setApplyTemplateGlobally] = useState<boolean>(false);
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [zoom, setZoom] = useState<number>(
     typeof window !== 'undefined' && window.innerWidth < 640 ? 0.44 : 0.95
   );
@@ -124,6 +134,8 @@ export default function App() {
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [sidebarViewMode, setSidebarViewMode] = useState<SidebarViewMode>('preview');
   const [penPresets, setPenPresets] = useState<PenPreset[]>(() => DEFAULT_PEN_PRESETS);
+  const [dockAnchor, setDockAnchor] = useState<DockAnchor>('bottom');
+  const [openDockPopover, setOpenDockPopover] = useState<DockPopoverKind>(null);
   const [settledZoom, setSettledZoom] = useState<number>(zoom);
   const [isZoomSettling, setIsZoomSettling] = useState<boolean>(false);
   const [gridOverviewOpen, setGridOverviewOpen] = useState<boolean>(false);
@@ -168,12 +180,13 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [exportNotice]);
 
-  // Sync dark mode class on <html>
+  // Sync dark mode class and studio color theme attribute on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (uiDark) root.classList.add('dark');
     else root.classList.remove('dark');
-  }, [uiDark]);
+    root.dataset.studioTheme = studioTheme;
+  }, [uiDark, studioTheme]);
 
   // Keep fullscreen state synced with browser fullscreen events (e.g. Esc key)
   useEffect(() => {
@@ -218,11 +231,16 @@ export default function App() {
         const lastActiveId = await getMeta<string>('activeNotebookId');
         const savedViewMode = await getMeta<SidebarViewMode>('sidebarViewMode');
         const savedPenPresets = await getMeta<PenPreset[]>('penPresets');
+        const savedFolders = await getMeta<NotebookFolder[]>('notebookFolders');
+        const savedDockAnchor = await getMeta<DockAnchor>('toolDockAnchor');
+        const savedStudioTheme = await getMeta<string>('studioTheme');
+        const savedUiDark = await getMeta<boolean>('uiDark');
         const initialNb = all.find((n) => n.id === lastActiveId) ?? all[0];
         const status = await getStorageLocationStatus();
 
         if (!mounted) return;
         setNotebooks(all);
+        setFolders(normalizeFolders(savedFolders));
         setActiveNotebookId(initialNb.id);
         setActivePageId(initialNb.pages[0]?.id ?? '');
         if (savedViewMode === 'preview' || savedViewMode === 'compact') {
@@ -230,6 +248,19 @@ export default function App() {
         }
         if (savedPenPresets) {
           setPenPresets(normalizePenPresets(savedPenPresets));
+        }
+        if (
+          savedDockAnchor === 'bottom' ||
+          savedDockAnchor === 'left' ||
+          savedDockAnchor === 'top'
+        ) {
+          setDockAnchor(savedDockAnchor);
+        }
+        if (savedStudioTheme !== undefined) {
+          setStudioTheme(normalizeStudioThemeId(savedStudioTheme));
+        }
+        if (typeof savedUiDark === 'boolean') {
+          setUiDark(savedUiDark);
         }
         setStorageStatus(status);
         setIsLoaded(true);
@@ -802,6 +833,18 @@ export default function App() {
 
       if (!mod && !e.altKey) {
         if (e.key === 'Escape') {
+          if (themePopoverOpen) {
+            setThemePopoverOpen(false);
+            return;
+          }
+          if (openDockPopover) {
+            setOpenDockPopover(null);
+            return;
+          }
+          if (drawerOpen) {
+            setDrawerOpen(false);
+            return;
+          }
           if (gridOverviewOpen) {
             setGridOverviewOpen(false);
             return;
@@ -863,6 +906,9 @@ export default function App() {
     pendingPdfFile,
     showShortcuts,
     gridOverviewOpen,
+    themePopoverOpen,
+    openDockPopover,
+    drawerOpen,
     contextMenu,
     quickPasteTarget,
     activeNotebook,
@@ -1934,10 +1980,20 @@ export default function App() {
     template: PageTemplate,
     theme: PageTheme,
     customBgColor?: string,
-    pageSize?: { width: number; height: number }
+    pageSize?: { width: number; height: number },
+    coverId?: NotebookCoverId,
+    folderId?: string | null
   ) => {
     flushPendingSave();
-    const nb = createBlankNotebook(title, template, theme, customBgColor, pageSize);
+    const nb = createBlankNotebook(
+      title,
+      template,
+      theme,
+      customBgColor,
+      pageSize,
+      coverId,
+      folderId
+    );
     await saveNotebook(nb);
     setNotebooks((prev) => [nb, ...prev]);
     setActiveNotebookId(nb.id);
@@ -1945,6 +2001,96 @@ export default function App() {
     setUndoStack([]);
     setRedoStack([]);
   };
+
+  const handleRenameNotebookById = useCallback((id: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    let updatedTarget: Notebook | null = null;
+    setNotebooks((prev) =>
+      prev.map((nb) => {
+        if (nb.id !== id) return nb;
+        updatedTarget = { ...nb, title: trimmed, updatedAt: Date.now() };
+        return updatedTarget;
+      })
+    );
+    if (updatedTarget) {
+      saveNotebook(updatedTarget).catch(() => {});
+    }
+  }, []);
+
+  const handleToggleStarNotebook = useCallback((id: string) => {
+    let updatedTarget: Notebook | null = null;
+    setNotebooks((prev) =>
+      prev.map((nb) => {
+        if (nb.id !== id) return nb;
+        updatedTarget = { ...nb, starred: !nb.starred, updatedAt: Date.now() };
+        return updatedTarget;
+      })
+    );
+    if (updatedTarget) {
+      saveNotebook(updatedTarget).catch(() => {});
+    }
+  }, []);
+
+  const handleUpdateNotebookMeta = useCallback(
+    (id: string, patch: { folderId?: string | null; coverId?: NotebookCoverId }) => {
+      let updatedTarget: Notebook | null = null;
+      setNotebooks((prev) =>
+        prev.map((nb) => {
+          if (nb.id !== id) return nb;
+          updatedTarget = {
+            ...nb,
+            ...(patch.folderId !== undefined ? { folderId: patch.folderId } : {}),
+            ...(patch.coverId !== undefined ? { coverId: patch.coverId } : {}),
+            updatedAt: Date.now(),
+          };
+          return updatedTarget;
+        })
+      );
+      if (updatedTarget) {
+        saveNotebook(updatedTarget).catch(() => {});
+      }
+    },
+    []
+  );
+
+  const handleCreateFolder = useCallback((name: string, color: string) => {
+    const folder = createNotebookFolder(name, color);
+    setFolders((prev) => {
+      const next = [...prev, folder];
+      setMeta('notebookFolders', next).catch(() => {});
+      return next;
+    });
+    return folder;
+  }, []);
+
+  const handleRenameFolder = useCallback((id: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setFolders((prev) => {
+      const next = prev.map((f) => (f.id === id ? { ...f, name: trimmed } : f));
+      setMeta('notebookFolders', next).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const handleDeleteFolder = useCallback((id: string) => {
+    setFolders((prev) => {
+      const next = prev.filter((f) => f.id !== id);
+      setMeta('notebookFolders', next).catch(() => {});
+      return next;
+    });
+    const affected: Notebook[] = [];
+    setNotebooks((prev) =>
+      prev.map((nb) => {
+        if (nb.folderId !== id) return nb;
+        const updated = { ...nb, folderId: null, updatedAt: Date.now() };
+        affected.push(updated);
+        return updated;
+      })
+    );
+    affected.forEach((nb) => saveNotebook(nb).catch(() => {}));
+  }, []);
 
   const handleDeleteNotebook = async (id: string) => {
     if (notebooks.length <= 1) return;
@@ -2050,66 +2196,77 @@ export default function App() {
     }
   };
 
-  const handleExportPdf = useCallback(async (pageIds?: string[]) => {
-    const nb = activeNotebookRef.current;
-    if (!nb) return;
-    flushPendingSave();
-    setIsExportingPdf(true);
-    setImportNotice(null);
-    try {
-      const result = await exportWithFolderPreference({
-        kind: 'pdf',
-        suggestedTitle: nb.title || 'vellum-note',
-        buildPayload: async () => ({
-          data: await exportNotebookToPdf(nb, pageIds),
-          mimeType: 'application/pdf',
-        }),
-      });
-      if (!result.canceled && result.savedLabel) {
-        setExportNotice(
-          result.method === 'browser-download'
-            ? `Exported ${result.savedLabel}`
-            : `Saved PDF to ${result.savedLabel}`
-        );
+  const handleExportPdf = useCallback(
+    async (pageIds?: string[], notebookId?: string) => {
+      const nb = notebookId
+        ? notebooks.find((n) => n.id === notebookId)
+        : activeNotebookRef.current;
+      if (!nb) return;
+      flushPendingSave();
+      setIsExportingPdf(true);
+      setImportNotice(null);
+      try {
+        const result = await exportWithFolderPreference({
+          kind: 'pdf',
+          suggestedTitle: nb.title || 'vellum-note',
+          buildPayload: async () => ({
+            data: await exportNotebookToPdf(nb, pageIds),
+            mimeType: 'application/pdf',
+          }),
+        });
+        if (!result.canceled && result.savedLabel) {
+          setExportNotice(
+            result.method === 'browser-download'
+              ? `Exported ${result.savedLabel}`
+              : `Saved PDF to ${result.savedLabel}`
+          );
+        }
+      } catch (err) {
+        setImportNotice(err instanceof Error ? err.message : 'Unable to export PDF.');
+      } finally {
+        setIsExportingPdf(false);
       }
-    } catch (err) {
-      setImportNotice(err instanceof Error ? err.message : 'Unable to export PDF.');
-    } finally {
-      setIsExportingPdf(false);
-    }
-  }, [flushPendingSave]);
+    },
+    [flushPendingSave, notebooks]
+  );
 
   const handleExportCurrentPdf = useCallback(() => {
     void handleExportPdf();
   }, [handleExportPdf]);
 
-  const handleExportNoteBackup = async () => {
-    if (!activeNotebook) return;
-    flushPendingSave();
-    setImportNotice(null);
-    try {
-      const result = await exportWithFolderPreference({
-        kind: 'note',
-        suggestedTitle: activeNotebook.title || 'notebook',
-        buildPayload: async () => {
-          const payload = await createNotebookBackupPayload(activeNotebook);
-          return {
-            data: JSON.stringify(payload),
-            mimeType: 'application/json',
-          };
-        },
-      });
-      if (!result.canceled && result.savedLabel) {
-        setExportNotice(
-          result.method === 'browser-download'
-            ? `Exported ${result.savedLabel}`
-            : `Saved backup to ${result.savedLabel}`
-        );
+  const handleExportNoteBackup = useCallback(
+    async (notebookId?: string) => {
+      const nb = notebookId
+        ? notebooks.find((n) => n.id === notebookId)
+        : activeNotebookRef.current;
+      if (!nb) return;
+      flushPendingSave();
+      setImportNotice(null);
+      try {
+        const result = await exportWithFolderPreference({
+          kind: 'note',
+          suggestedTitle: nb.title || 'notebook',
+          buildPayload: async () => {
+            const payload = await createNotebookBackupPayload(nb);
+            return {
+              data: JSON.stringify(payload),
+              mimeType: 'application/json',
+            };
+          },
+        });
+        if (!result.canceled && result.savedLabel) {
+          setExportNotice(
+            result.method === 'browser-download'
+              ? `Exported ${result.savedLabel}`
+              : `Saved backup to ${result.savedLabel}`
+          );
+        }
+      } catch (err) {
+        setImportNotice(err instanceof Error ? err.message : 'Unable to export .note backup.');
       }
-    } catch (err) {
-      setImportNotice(err instanceof Error ? err.message : 'Unable to export .note backup.');
-    }
-  };
+    },
+    [flushPendingSave, notebooks]
+  );
 
   const handleImportNoteBackup = async (file: File) => {
     flushPendingSave();
@@ -2125,6 +2282,8 @@ export default function App() {
 
   // Viewport drag panning (Spacebar + Drag or Pan Tool)
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setOpenDockPopover(null);
+    setThemePopoverOpen(false);
     if (!spacePanning && activeTool !== 'pan' && e.button !== 1) return;
     const vp = viewportRef.current;
     if (!vp) return;
@@ -2204,7 +2363,10 @@ export default function App() {
     [mutateActiveNotebook]
   );
   const handleToggleSidebar = useCallback(() => setSidebarOpen((o) => !o), []);
-  const handleToggleGridOverview = useCallback(() => setGridOverviewOpen((g) => !g), []);
+  const handleToggleGridOverview = useCallback(() => {
+    setThemePopoverOpen(false);
+    setGridOverviewOpen((g) => !g);
+  }, []);
   const handleCloseGridOverview = useCallback(() => setGridOverviewOpen(false), []);
   const handleChangeSidebarViewMode = useCallback((mode: SidebarViewMode) => {
     setSidebarViewMode(mode);
@@ -2221,9 +2383,34 @@ export default function App() {
     },
     [mutateActiveNotebook]
   );
-  const handleOpenDrawer = useCallback(() => setDrawerOpen(true), []);
-  const handleToggleUiDark = useCallback(() => setUiDark((d) => !d), []);
-  const handleToggleShortcuts = useCallback(() => setShowShortcuts((s) => !s), []);
+  const handleOpenDrawer = useCallback(() => {
+    setThemePopoverOpen(false);
+    setDrawerOpen(true);
+  }, []);
+  const handleToggleUiDark = useCallback(() => {
+    setUiDark((d) => {
+      const next = !d;
+      setMeta('uiDark', next).catch(() => {});
+      return next;
+    });
+  }, []);
+  const handleSetUiDark = useCallback((next: boolean) => {
+    setUiDark(next);
+    setMeta('uiDark', next).catch(() => {});
+  }, []);
+  const handleChangeStudioTheme = useCallback((nextTheme: StudioThemeId) => {
+    setStudioTheme(nextTheme);
+    setMeta('studioTheme', nextTheme).catch(() => {});
+  }, []);
+  const handleToggleThemePopover = useCallback(() => {
+    setOpenDockPopover(null);
+    setThemePopoverOpen((o) => !o);
+  }, []);
+  const handleCloseThemePopover = useCallback(() => setThemePopoverOpen(false), []);
+  const handleToggleShortcuts = useCallback(() => {
+    setThemePopoverOpen(false);
+    setShowShortcuts((s) => !s);
+  }, []);
   const handleZoomIn = useCallback(
     () => setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.25, 4)),
     []
@@ -2271,6 +2458,14 @@ export default function App() {
     setSelectedImageId(null);
     setActiveTool('fountain');
   }, []);
+  const handleChangeDockAnchor = useCallback((nextAnchor: DockAnchor) => {
+    setDockAnchor(nextAnchor);
+    setMeta('toolDockAnchor', nextAnchor).catch(() => {});
+  }, []);
+  const handleCloseDockPopover = useCallback(() => {
+    setOpenDockPopover(null);
+    setThemePopoverOpen(false);
+  }, []);
   const pwaButtonNode = useMemo(() => <PWAInstallButton />, []);
 
   const handleViewportDragOver = (e: React.DragEvent<HTMLElement>) => {
@@ -2301,7 +2496,7 @@ export default function App() {
 
   if (!isLoaded || !activeNotebook) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[#0b0f17] text-slate-300 text-sm">
+      <div className="h-screen w-screen flex items-center justify-center bg-[var(--studio-surround)] text-slate-500 dark:text-slate-300 text-sm">
         Loading workspace...
       </div>
     );
@@ -2317,9 +2512,10 @@ export default function App() {
       data-testid="vellum-app"
       data-active-tool={activeTool}
       data-active-notebook={activeNotebook.id}
-      className="h-screen w-screen flex flex-col overflow-hidden bg-[#eaedf2] dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100"
+      data-studio-theme={studioTheme}
+      className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--studio-surround)] text-zinc-900 dark:text-zinc-100 transition-colors duration-150"
     >
-      <TopToolbar
+      <TopHeaderBar
         notebookTitle={activeNotebook.title}
         onRenameNotebook={handleRenameNotebook}
         pageNumber={activePageIdx + 1}
@@ -2328,9 +2524,15 @@ export default function App() {
         onToggleSidebar={handleToggleSidebar}
         gridOverviewOpen={gridOverviewOpen}
         onToggleGridOverview={handleToggleGridOverview}
-        onOpenDrawer={handleOpenDrawer}
+        onOpenBookshelf={handleOpenDrawer}
         uiDark={uiDark}
         onToggleUiDark={handleToggleUiDark}
+        onSetUiDark={handleSetUiDark}
+        studioTheme={studioTheme}
+        onChangeStudioTheme={handleChangeStudioTheme}
+        themePopoverOpen={themePopoverOpen}
+        onToggleThemePopover={handleToggleThemePopover}
+        onCloseThemePopover={handleCloseThemePopover}
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
         showShortcuts={showShortcuts}
@@ -2342,46 +2544,10 @@ export default function App() {
         onFitWidth={handleFitWidth}
         onExportPdf={handleExportCurrentPdf}
         isExportingPdf={isExportingPdf}
-        activeTool={activeTool}
-        onSelectTool={handleSelectTool}
-        penColor={penColor}
-        onChangeColor={setPenColor}
-        penWidthMm={penWidthMm}
-        onChangeWidthMm={handleChangeWidthMm}
-        penOpacity={penOpacity}
-        onChangeOpacity={setPenOpacity}
-        shapeSnapEnabled={shapeSnapEnabled}
-        onToggleShapeSnap={handleToggleShapeSnap}
-        eraserMode={eraserMode}
-        onChangeEraserMode={setEraserMode}
-        eraserSizePx={eraserSizePx}
-        onChangeEraserSizePx={setEraserSizePx}
-        eraserHighlighterOnly={eraserHighlighterOnly}
-        onToggleEraserHighlighterOnly={handleToggleEraserHighlighterOnly}
-        canUndo={undoStack.length > 0}
-        canRedo={redoStack.length > 0}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onInsertImageFile={handleInsertImageFromToolbar}
-        onSelectPdfFile={handleSelectPdfFromToolbar}
-        onTriggerOpenImage={handleTriggerOpenToolbarImage}
-        onTriggerOpenPdf={handleTriggerOpenToolbarPdf}
-        isImportingPdf={isImportingPdf}
-        selectedImageId={selectedImageId}
-        onFinishImageEditing={handleFinishImageEditing}
-        onDeleteSelectedImage={handleDeleteSelection}
-        selection={selection}
-        onRecolorSelection={handleRecolorSelection}
-        onDuplicateSelection={handleDuplicateSelection}
-        onDeleteSelection={handleDeleteSelection}
-        penPresets={penPresets}
-        activePresetIndex={activePresetIndex}
-        onApplyPenPreset={handleApplyPenPreset}
-        onSavePenPreset={handleSavePenPreset}
         pwaButton={pwaButtonNode}
       />
 
-      {/* Main Workspace Area: Collapsible Left Sidebar + Multi-Page Canvas Viewport */}
+      {/* Main Workspace Area: Collapsible Left Sidebar + Multi-Page Canvas Stage with Floating Studio Dock */}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         <PageSidebar
           isOpen={sidebarOpen}
@@ -2406,82 +2572,132 @@ export default function App() {
           onChangePageSize={handleChangePageSize}
         />
 
-        <main
-          ref={viewportRef}
-          onPointerDown={handleViewportPointerDown}
-          onPointerMove={handleViewportPointerMove}
-          onPointerUp={handleViewportPointerUp}
-          onPointerCancel={handleViewportPointerUp}
-          onDragOver={handleViewportDragOver}
-          onDrop={handleViewportDrop}
-          className={`flex-1 overflow-auto vellum-scroll px-4 sm:px-8 py-5 sm:py-7 ${
-            spacePanning ? 'cursor-grab active:cursor-grabbing' : ''
-          }`}
-        >
-          {activeNotebook.pages.map((page, idx) => (
-            <div
-              key={page.id}
-              data-page-wrapper=""
-              data-page-id={page.id}
-              ref={(el) => {
-                pageRefs.current[page.id] = el;
-              }}
-              className="mx-auto w-fit mb-8 last:mb-0"
-            >
-              <PageCanvas
-                page={page}
-                pageNumber={idx + 1}
-                isActivePage={page.id === activePageId}
-                isNearViewport={
-                  typeof IntersectionObserver === 'undefined' ||
-                  nearPageIds.has(page.id) ||
-                  page.id === activePageId ||
-                  (nearPageIds.size === 0 && idx < 2)
-                }
-                zoom={zoom}
-                settledZoom={settledZoom}
-                activeTool={activeTool}
-                penColor={penColor}
-                penWidthMm={penWidthMm}
-                penOpacity={penOpacity}
-                shapeSnapEnabled={shapeSnapEnabled}
-                eraserMode={eraserMode}
-                eraserSizePx={eraserSizePx}
-                eraserHighlighterOnly={eraserHighlighterOnly}
-                spacePanning={spacePanning}
-                selectedImageId={selectedImageId}
-                selectedTextId={selectedTextId}
-                editingTextId={editingTextId}
-                selection={selection}
-                onActivatePage={setActivePageId}
-                onDrawingStateChange={handleDrawingStateChange}
-                onCommitStroke={handleCommitStroke}
-                onEraseAt={handleEraseAt}
-                onEndEraseBatch={handleEndEraseBatch}
-                onCompleteLasso={handleCompleteLasso}
-                onClearSelection={handleClearSelection}
-                onSelectImage={handleSelectImageFromCanvas}
-                onUpdateImage={handleUpdateImage}
-                onDeleteImage={handleDeleteImage}
-                onDuplicateImage={handleDuplicateImage}
-                onReorderImage={handleReorderImage}
-                onSelectText={handleSelectTextFromCanvas}
-                onStartEditText={handleStartEditTextFromCanvas}
-                onStopEditText={handleStopEditTextFromCanvas}
-                onUpdateText={handleUpdateText}
-                onDeleteText={handleDeleteText}
-                onDuplicateText={handleDuplicateText}
-                onOpenContextMenu={handleOpenContextMenuFromCanvas}
-                onHoverPagePoint={handleHoverPagePointFromCanvas}
-                onDropImageFiles={handleDropImageFiles}
-                onDropPdfFiles={handleDropPdfFiles}
-                onMoveSelection={handleMoveSelection}
-                onScaleSelection={handleScaleSelection}
-                onRotateSelection={handleRotateSelection}
-              />
-            </div>
-          ))}
-        </main>
+        <div className="relative flex-1 flex flex-col min-w-0 min-h-0">
+          <main
+            ref={viewportRef}
+            onPointerDown={handleViewportPointerDown}
+            onPointerMove={handleViewportPointerMove}
+            onPointerUp={handleViewportPointerUp}
+            onPointerCancel={handleViewportPointerUp}
+            onDragOver={handleViewportDragOver}
+            onDrop={handleViewportDrop}
+            className={`flex-1 overflow-auto vellum-scroll ${
+              dockAnchor === 'bottom'
+                ? 'pt-2 pb-[68px] px-2.5 sm:px-5'
+                : dockAnchor === 'top'
+                  ? 'pt-[64px] pb-3 px-2.5 sm:px-5'
+                  : 'pt-2 pb-4 pl-16 pr-2.5 sm:pr-5'
+            } ${spacePanning ? 'cursor-grab active:cursor-grabbing' : ''}`}
+          >
+            {activeNotebook.pages.map((page, idx) => (
+              <div
+                key={page.id}
+                data-page-wrapper=""
+                data-page-id={page.id}
+                ref={(el) => {
+                  pageRefs.current[page.id] = el;
+                }}
+                className="mx-auto w-fit mb-4 last:mb-0"
+              >
+                <PageCanvas
+                  page={page}
+                  pageNumber={idx + 1}
+                  isActivePage={page.id === activePageId}
+                  isNearViewport={
+                    typeof IntersectionObserver === 'undefined' ||
+                    nearPageIds.has(page.id) ||
+                    page.id === activePageId ||
+                    (nearPageIds.size === 0 && idx < 2)
+                  }
+                  zoom={zoom}
+                  settledZoom={settledZoom}
+                  activeTool={activeTool}
+                  penColor={penColor}
+                  penWidthMm={penWidthMm}
+                  penOpacity={penOpacity}
+                  shapeSnapEnabled={shapeSnapEnabled}
+                  eraserMode={eraserMode}
+                  eraserSizePx={eraserSizePx}
+                  eraserHighlighterOnly={eraserHighlighterOnly}
+                  spacePanning={spacePanning}
+                  selectedImageId={selectedImageId}
+                  selectedTextId={selectedTextId}
+                  editingTextId={editingTextId}
+                  selection={selection}
+                  onActivatePage={setActivePageId}
+                  onCanvasPointerDown={handleCloseDockPopover}
+                  onDrawingStateChange={handleDrawingStateChange}
+                  onCommitStroke={handleCommitStroke}
+                  onEraseAt={handleEraseAt}
+                  onEndEraseBatch={handleEndEraseBatch}
+                  onCompleteLasso={handleCompleteLasso}
+                  onClearSelection={handleClearSelection}
+                  onSelectImage={handleSelectImageFromCanvas}
+                  onUpdateImage={handleUpdateImage}
+                  onDeleteImage={handleDeleteImage}
+                  onDuplicateImage={handleDuplicateImage}
+                  onReorderImage={handleReorderImage}
+                  onSelectText={handleSelectTextFromCanvas}
+                  onStartEditText={handleStartEditTextFromCanvas}
+                  onStopEditText={handleStopEditTextFromCanvas}
+                  onUpdateText={handleUpdateText}
+                  onDeleteText={handleDeleteText}
+                  onDuplicateText={handleDuplicateText}
+                  onOpenContextMenu={handleOpenContextMenuFromCanvas}
+                  onHoverPagePoint={handleHoverPagePointFromCanvas}
+                  onDropImageFiles={handleDropImageFiles}
+                  onDropPdfFiles={handleDropPdfFiles}
+                  onMoveSelection={handleMoveSelection}
+                  onScaleSelection={handleScaleSelection}
+                  onRotateSelection={handleRotateSelection}
+                />
+              </div>
+            ))}
+          </main>
+
+          <FloatingToolDock
+            anchor={dockAnchor}
+            onChangeAnchor={handleChangeDockAnchor}
+            openPopover={openDockPopover}
+            onChangeOpenPopover={setOpenDockPopover}
+            activeTool={activeTool}
+            onSelectTool={handleSelectTool}
+            penColor={penColor}
+            onChangeColor={setPenColor}
+            penWidthMm={penWidthMm}
+            onChangeWidthMm={handleChangeWidthMm}
+            penOpacity={penOpacity}
+            onChangeOpacity={setPenOpacity}
+            shapeSnapEnabled={shapeSnapEnabled}
+            onToggleShapeSnap={handleToggleShapeSnap}
+            eraserMode={eraserMode}
+            onChangeEraserMode={setEraserMode}
+            eraserSizePx={eraserSizePx}
+            onChangeEraserSizePx={setEraserSizePx}
+            eraserHighlighterOnly={eraserHighlighterOnly}
+            onToggleEraserHighlighterOnly={handleToggleEraserHighlighterOnly}
+            canUndo={undoStack.length > 0}
+            canRedo={redoStack.length > 0}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onInsertImageFile={handleInsertImageFromToolbar}
+            onSelectPdfFile={handleSelectPdfFromToolbar}
+            onTriggerOpenImage={handleTriggerOpenToolbarImage}
+            onTriggerOpenPdf={handleTriggerOpenToolbarPdf}
+            isImportingPdf={isImportingPdf}
+            selectedImageId={selectedImageId}
+            onFinishImageEditing={handleFinishImageEditing}
+            onDeleteSelectedImage={handleDeleteSelection}
+            selection={selection}
+            onRecolorSelection={handleRecolorSelection}
+            onDuplicateSelection={handleDuplicateSelection}
+            onDeleteSelection={handleDeleteSelection}
+            penPresets={penPresets}
+            activePresetIndex={activePresetIndex}
+            onApplyPenPreset={handleApplyPenPreset}
+            onSavePenPreset={handleSavePenPreset}
+          />
+        </div>
       </div>
 
       {/* PDF Import Target Choice Dialog (triggered by Toolbar PDF button or Canvas Drag-and-Drop) */}
@@ -2492,7 +2708,7 @@ export default function App() {
           aria-labelledby="pdf-import-dialog-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55"
         >
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#141821] border border-zinc-200 dark:border-white/[0.09] shadow-2xl p-5 space-y-4">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--studio-popover-bg)] border border-[var(--studio-border)] shadow-2xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2
@@ -2524,7 +2740,7 @@ export default function App() {
                   setPendingPdfFile(null);
                   handleImportPdf(file, 'append');
                 }}
-                className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-semibold transition-colors"
+                className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold transition-colors"
               >
                 <FilePlus2 className="w-4 h-4" />
                 <span>Append to Current</span>
@@ -2538,9 +2754,9 @@ export default function App() {
                   setPendingPdfFile(null);
                   handleImportPdf(file, 'new');
                 }}
-                className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.11] text-zinc-800 dark:text-zinc-100 text-xs font-medium transition-colors"
+                className="flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-[var(--studio-elevated)] hover:opacity-90 border border-[var(--studio-border)] text-zinc-800 dark:text-zinc-100 text-xs font-medium transition-colors"
               >
-                <FolderPlus className="w-4 h-4 text-sky-500" />
+                <FolderPlus className="w-4 h-4 text-[var(--studio-accent-text)]" />
                 <span>New Notebook</span>
               </button>
             </div>
@@ -2552,7 +2768,9 @@ export default function App() {
       {importNotice && (
         <div
           role="alert"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-4 py-2.5 rounded-xl bg-rose-950/95 text-rose-100 border border-rose-500/40 shadow-xl text-xs"
+          className={`fixed ${
+            dockAnchor === 'bottom' && !drawerOpen ? 'bottom-[68px]' : 'bottom-4'
+          } left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-4 py-2.5 rounded-xl bg-rose-950/95 text-rose-100 border border-rose-500/40 shadow-xl text-xs`}
         >
           <span>{importNotice}</span>
           <button
@@ -2571,7 +2789,9 @@ export default function App() {
         <div
           role="status"
           data-testid="export-saved-notice"
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-slate-900/95 text-emerald-300 border border-emerald-500/40 shadow-xl text-xs font-medium max-w-[90vw]"
+          className={`fixed ${
+            dockAnchor === 'bottom' && !drawerOpen ? 'bottom-[68px]' : 'bottom-4'
+          } left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-slate-900/95 text-emerald-300 border border-emerald-500/40 shadow-xl text-xs font-medium max-w-[90vw]`}
         >
           <FolderCheck className="w-4 h-4 shrink-0 text-emerald-400" />
           <span className="truncate">{exportNotice}</span>
@@ -2588,18 +2808,23 @@ export default function App() {
 
       {/* Non-intrusive Importing Pill */}
       {isImportingPdf && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/95 text-sky-300 border border-sky-500/40 shadow-xl text-xs font-medium">
+        <div
+          className={`fixed ${
+            dockAnchor === 'bottom' && !drawerOpen ? 'bottom-[68px]' : 'bottom-4'
+          } left-1/2 -translate-x-1/2 z-[60] flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/95 text-sky-300 border border-sky-500/40 shadow-xl text-xs font-medium`}
+        >
           <FileUp className="w-3.5 h-3.5 animate-pulse" />
           <span>Importing PDF pages...</span>
         </div>
       )}
 
-      <NotebookDrawer
+      <BookshelfLibraryModal
         isOpen={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         notebooks={notebooks}
         activeNotebookId={activeNotebook.id}
         activeNotebook={activeNotebook}
+        folders={folders}
         onSelectNotebook={(id) => {
           flushPendingSave();
           setActiveNotebookId(id);
@@ -2611,7 +2836,13 @@ export default function App() {
           setSelectedImageId(null);
         }}
         onCreateNotebook={handleCreateNotebook}
+        onRenameNotebookById={handleRenameNotebookById}
+        onToggleStarNotebook={handleToggleStarNotebook}
+        onUpdateNotebookMeta={handleUpdateNotebookMeta}
         onDeleteNotebook={handleDeleteNotebook}
+        onCreateFolder={handleCreateFolder}
+        onRenameFolder={handleRenameFolder}
+        onDeleteFolder={handleDeleteFolder}
         onImportPdf={handleImportPdf}
         onExportNoteBackup={handleExportNoteBackup}
         onImportNoteBackup={handleImportNoteBackup}
@@ -2621,6 +2852,11 @@ export default function App() {
         onReconnectStorageFolder={handleReconnectStorageFolder}
         onResetStorageFolder={handleResetStorageFolder}
         onOpenStorageFolder={openActiveStorageFolder}
+        uiDark={uiDark}
+        onToggleUiDark={handleToggleUiDark}
+        onSetUiDark={handleSetUiDark}
+        studioTheme={studioTheme}
+        onChangeStudioTheme={handleChangeStudioTheme}
       />
 
       <input

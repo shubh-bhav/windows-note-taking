@@ -49,6 +49,7 @@ interface PageCanvasProps {
   editingTextId: string | null;
   selection: SelectionState | null;
   onActivatePage: (pageId: string) => void;
+  onCanvasPointerDown?: () => void;
   onDrawingStateChange?: (isDrawing: boolean) => void;
   onCommitStroke: (pageId: string, stroke: Stroke) => void;
   onEraseAt: (pageId: string, x: number, y: number, isFirstInBatch: boolean) => void;
@@ -97,6 +98,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     editingTextId,
     selection,
     onActivatePage,
+    onCanvasPointerDown,
     onDrawingStateChange,
     onCommitStroke,
     onEraseAt,
@@ -625,6 +627,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         lastPenActivityTimeRef.current = performance.now();
       }
 
+      onCanvasPointerDown?.();
       onActivatePage(page.id);
       if (selectedTextId) onSelectText(null);
       if (editingTextId) onStopEditText();
@@ -884,13 +887,13 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       <div className="flex flex-col items-center">
         <div
           style={{ width: `${scaledW}px` }}
-          className="mb-1.5 px-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-500 tabular-nums select-none"
+          className="mb-1 px-0.5 flex items-center justify-between gap-2 text-[11px] leading-none text-zinc-500 dark:text-zinc-500 tabular-nums select-none"
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <span
               className={`font-mono font-medium ${
                 isActivePage
-                  ? 'text-sky-600 dark:text-sky-400'
+                  ? 'text-[var(--studio-accent-text)]'
                   : 'text-zinc-400 dark:text-zinc-500'
               }`}
             >
@@ -933,7 +936,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           style={{ width: `${scaledW}px`, height: `${scaledH}px`, contain: 'layout style paint' }}
           className={`relative rounded-[8px] overflow-hidden ink-surface ${cursorClass} ${
             isActivePage
-              ? 'ring-1 ring-sky-500/45 shadow-[0_14px_40px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_24px_60px_-16px_rgba(0,0,0,0.72)]'
+              ? 'ring-1 ring-[var(--studio-accent-ring)] shadow-[0_14px_40px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_24px_60px_-16px_rgba(0,0,0,0.72)]'
               : 'ring-1 ring-zinc-300/75 dark:ring-white/[0.08] shadow-[0_10px_28px_-10px_rgba(15,23,42,0.14)] dark:shadow-[0_16px_42px_-16px_rgba(0,0,0,0.52)]'
           } ${isDragOver ? 'ring-2 ring-emerald-400' : ''}`}
         >

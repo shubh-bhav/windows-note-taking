@@ -85,10 +85,10 @@ export function StudioSelect<T extends string>({
         }}
         className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium border transition-colors text-left ${
           disabled
-            ? 'opacity-50 cursor-not-allowed bg-zinc-100/70 dark:bg-[#171b24]/60 border-zinc-200/80 dark:border-white/[0.06] text-zinc-500 dark:text-zinc-400'
+            ? 'opacity-50 cursor-not-allowed bg-[var(--studio-elevated)]/60 border-[var(--studio-border)] text-zinc-500 dark:text-zinc-400'
             : open
-            ? 'bg-white dark:bg-[#1a1f2b] border-sky-500/70 ring-2 ring-sky-500/20 text-zinc-900 dark:text-zinc-100'
-            : 'bg-zinc-100/90 dark:bg-[#171b24] border-zinc-200/90 dark:border-white/[0.09] text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-[#1d222e]'
+            ? 'bg-[var(--studio-card)] border-[var(--studio-accent)] ring-2 ring-[var(--studio-accent-ring)] text-zinc-900 dark:text-zinc-100'
+            : 'bg-[var(--studio-elevated)] border-[var(--studio-border)] text-zinc-800 dark:text-zinc-100 hover:opacity-90'
         }`}
       >
         <span className="flex items-center gap-2 min-w-0">
@@ -108,7 +108,7 @@ export function StudioSelect<T extends string>({
         </span>
         <ChevronDown
           className={`w-3.5 h-3.5 text-zinc-400 dark:text-zinc-400 shrink-0 transition-transform duration-150 ${
-            open ? 'rotate-180 text-sky-500' : ''
+            open ? 'rotate-180 text-[var(--studio-accent-text)]' : ''
           }`}
         />
       </button>
@@ -118,7 +118,7 @@ export function StudioSelect<T extends string>({
           id={listboxId}
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute left-0 min-w-full w-max max-w-[260px] mt-1.5 z-40 py-1 rounded-xl bg-white dark:bg-[#171b24] border border-zinc-200 dark:border-white/[0.12] shadow-[0_18px_40px_-10px_rgba(0,0,0,0.55)] max-h-64 overflow-y-auto vellum-scroll"
+          className="absolute left-0 min-w-full w-max max-w-[260px] mt-1.5 z-40 py-1 rounded-xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-[0_18px_40px_-10px_rgba(0,0,0,0.55)] max-h-64 overflow-y-auto vellum-scroll"
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;
@@ -134,8 +134,8 @@ export function StudioSelect<T extends string>({
                 }}
                 className={`w-full flex items-center justify-between gap-3 px-3 py-2 text-left text-xs transition-colors ${
                   isSelected
-                    ? 'bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold'
-                    : 'text-zinc-800 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.07]'
+                    ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] font-semibold'
+                    : 'text-zinc-800 dark:text-zinc-100 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.07]'
                 }`}
               >
                 <span className="flex items-center gap-2 min-w-0">
@@ -150,7 +150,7 @@ export function StudioSelect<T extends string>({
                     <span
                       aria-hidden="true"
                       className={`shrink-0 ${
-                        isSelected ? 'text-sky-500' : 'text-zinc-500 dark:text-zinc-400'
+                        isSelected ? 'text-[var(--studio-accent-text)]' : 'text-zinc-500 dark:text-zinc-400'
                       }`}
                     >
                       {opt.icon}
@@ -163,14 +163,14 @@ export function StudioSelect<T extends string>({
                     <span
                       className={`text-[10px] font-mono tabular-nums ${
                         isSelected
-                          ? 'text-sky-600/80 dark:text-sky-300/80'
+                          ? 'text-[var(--studio-accent-text)] opacity-85'
                           : 'text-zinc-400 dark:text-zinc-500'
                       }`}
                     >
                       {opt.hint}
                     </span>
                   )}
-                  {isSelected && <Check className="w-3.5 h-3.5 text-sky-500 shrink-0" />}
+                  {isSelected && <Check className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />}
                 </span>
               </button>
             );

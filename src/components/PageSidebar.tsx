@@ -208,8 +208,8 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
         data-thumb-page-id={page.id}
         className={`group rounded-xl p-2 transition-colors ${
           isActive
-            ? 'bg-sky-500/10 ring-1 ring-sky-500/60'
-            : 'hover:bg-zinc-200/55 dark:hover:bg-white/[0.04]'
+            ? 'bg-[var(--studio-accent-soft)] ring-1 ring-[var(--studio-accent-ring)]'
+            : 'hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.04]'
         }`}
       >
         <button
@@ -221,7 +221,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
           <div
             className={`relative rounded-lg overflow-hidden transition-shadow ${
               isActive
-                ? 'shadow-md ring-1 ring-sky-500/40'
+                ? 'shadow-md ring-1 ring-[var(--studio-accent-ring)]'
                 : 'shadow-sm ring-1 ring-black/10 dark:ring-white/[0.1]'
             }`}
             style={{ width: `${thumbW}px`, height: `${thumbH}px` }}
@@ -259,7 +259,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
                   setIsEditingTitle(false);
                 }
               }}
-              className="w-full px-1.5 py-0.5 rounded text-xs bg-white dark:bg-[#141821] border border-sky-500/60 text-zinc-900 dark:text-zinc-100 focus:outline-none"
+              className="w-full px-1.5 py-0.5 rounded text-xs bg-[var(--studio-card)] border border-[var(--studio-accent)] text-zinc-900 dark:text-zinc-100 focus:outline-none"
             />
           ) : (
             <div className="flex items-center justify-between gap-1 min-w-0">
@@ -290,7 +290,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
 
         <div className="mt-0.5 flex items-center justify-between px-1.5">
           <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
-            <span className={isActive ? 'text-sky-600 dark:text-sky-400 font-semibold' : ''}>
+            <span className={isActive ? 'text-[var(--studio-accent-text)] font-semibold' : ''}>
               {String(index + 1).padStart(2, '0')}
             </span>
             <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-600">·</span>
@@ -298,7 +298,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
             {page.pdfRef && (
               <>
                 <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-600">·</span>
-                <span className="font-medium text-sky-600 dark:text-sky-400">PDF</span>
+                <span className="font-medium text-[var(--studio-accent-text)]">PDF</span>
               </>
             )}
           </div>
@@ -400,8 +400,8 @@ const PageCompactRow: React.FC<PageCompactRowProps> = React.memo(
         data-testid={`compact-page-${index + 1}`}
         className={`group flex items-center gap-2 min-h-[38px] px-2.5 py-1 rounded-lg transition-colors ${
           isActive
-            ? 'bg-sky-500/12 ring-1 ring-sky-500/55'
-            : 'hover:bg-zinc-200/60 dark:hover:bg-white/[0.05]'
+            ? 'bg-[var(--studio-accent-soft)] ring-1 ring-[var(--studio-accent-ring)]'
+            : 'hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.05]'
         }`}
       >
         <span className="font-mono text-[11px] font-medium tabular-nums text-zinc-500 dark:text-zinc-400 shrink-0">
@@ -434,7 +434,7 @@ const PageCompactRow: React.FC<PageCompactRowProps> = React.memo(
                 setIsEditingTitle(false);
               }
             }}
-            className="flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs bg-white dark:bg-[#141821] border border-sky-500/60 text-zinc-900 dark:text-zinc-100 focus:outline-none"
+            className="flex-1 min-w-0 px-1.5 py-0.5 rounded text-xs bg-[var(--studio-card)] border border-[var(--studio-accent)] text-zinc-900 dark:text-zinc-100 focus:outline-none"
           />
         ) : (
           <button
@@ -454,7 +454,7 @@ const PageCompactRow: React.FC<PageCompactRowProps> = React.memo(
               {page.label || `Page ${index + 1}`}
             </span>
             {page.pdfRef && (
-              <span className="text-[10px] font-medium text-sky-600 dark:text-sky-400 shrink-0">
+              <span className="text-[10px] font-medium text-[var(--studio-accent-text)] shrink-0">
                 PDF
               </span>
             )}
@@ -651,10 +651,10 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   return (
     <aside
       aria-label="Page Thumbnails & Templates"
-      className="w-[256px] shrink-0 h-full flex flex-col border-r border-zinc-200/85 dark:border-white/[0.07] bg-[#f8f9fb] dark:bg-[#0e1117] z-20"
+      className="w-[256px] shrink-0 h-full flex flex-col border-r border-[var(--studio-border)] bg-[var(--studio-sidebar)] transition-colors duration-150 z-20"
     >
       {/* Collapsible Page Setup Inspector */}
-      <div className="border-b border-zinc-200/80 dark:border-white/[0.07]">
+      <div className="border-b border-[var(--studio-border)]">
         <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
           <button
             type="button"
@@ -684,8 +684,8 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
               onClick={() => onToggleApplyGlobally(!applyGlobally)}
               className={`px-2 py-0.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 applyGlobally
-                  ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30'
-                  : 'bg-zinc-200/75 dark:bg-white/[0.06] text-zinc-600 dark:text-zinc-300'
+                  ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] border border-[var(--studio-accent-ring)]'
+                  : 'bg-[var(--studio-elevated)] text-zinc-600 dark:text-zinc-300 border border-[var(--studio-border)]'
               }`}
             >
               {applyGlobally ? 'All Pages' : 'This Page'}
@@ -696,7 +696,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
         {pageSetupOpen && (
           <div className="px-3.5 pb-3 space-y-2.5">
             {/* Template Segmented Selector */}
-            <div className="grid grid-cols-5 gap-1 p-0.5 rounded-xl bg-zinc-200/65 dark:bg-white/[0.04] border border-zinc-200/80 dark:border-white/[0.06]">
+            <div className="grid grid-cols-5 gap-1 p-0.5 rounded-xl bg-[var(--studio-elevated)] border border-[var(--studio-border)]">
               {TEMPLATES.map((tpl) => {
                 const active = activePage?.template === tpl.id;
                 return (
@@ -707,7 +707,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                     onClick={() => onChangeTemplate(tpl.id)}
                     className={`py-1.5 px-1 rounded-[10px] flex flex-col items-center gap-0.5 text-[10px] font-medium transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-white dark:bg-sky-500 text-zinc-900 dark:text-slate-950 font-semibold shadow-sm'
+                        ? 'bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] font-semibold shadow-sm'
                         : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white'
                     }`}
                   >
@@ -737,7 +737,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                     <span
                       className={`w-8 h-5 rounded-md border flex items-center justify-center transition-all ${
                         active
-                          ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-[#f8f9fb] dark:ring-offset-[#0e1117] border-sky-500/60'
+                          ? 'ring-2 ring-[var(--studio-accent)] ring-offset-1 ring-offset-[var(--studio-sidebar)] border-[var(--studio-accent)]'
                           : 'border-zinc-300 dark:border-white/20 group-hover:scale-105'
                       }`}
                       style={{ backgroundColor: th.swatch }}
@@ -750,7 +750,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                     <span
                       className={`text-[10px] truncate max-w-full ${
                         active
-                          ? 'font-semibold text-sky-600 dark:text-sky-400'
+                          ? 'font-semibold text-[var(--studio-accent-text)]'
                           : 'font-medium text-zinc-500 dark:text-zinc-400'
                       }`}
                     >
@@ -777,7 +777,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                 <span
                   className={`w-8 h-5 rounded-md border flex items-center justify-center transition-all ${
                     activePage?.theme === 'custom'
-                      ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-[#f8f9fb] dark:ring-offset-[#0e1117] border-sky-500/60'
+                      ? 'ring-2 ring-[var(--studio-accent)] ring-offset-1 ring-offset-[var(--studio-sidebar)] border-[var(--studio-accent)]'
                       : 'border-zinc-300 dark:border-white/20 group-hover:scale-105'
                   }`}
                   style={
@@ -794,7 +794,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                 <span
                   className={`text-[10px] truncate max-w-full ${
                     activePage?.theme === 'custom'
-                      ? 'font-semibold text-sky-600 dark:text-sky-400'
+                      ? 'font-semibold text-[var(--studio-accent-text)]'
                       : 'font-medium text-zinc-500 dark:text-zinc-400'
                   }`}
                 >
@@ -806,7 +806,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
             {(customPanelOpen || activePage?.theme === 'custom') && (
               <div
                 data-testid="custom-page-color-panel"
-                className="p-2.5 rounded-xl bg-white dark:bg-white/[0.04] border border-zinc-200 dark:border-white/[0.08] space-y-2"
+                className="p-2.5 rounded-xl bg-[var(--studio-card)] border border-[var(--studio-border)] space-y-2"
               >
                 <div className="flex items-center gap-2">
                   <label
@@ -843,7 +843,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                     }}
                     onBlur={() => setHexDraft(currentCustomHex)}
                     placeholder="#1b2434"
-                    className="flex-1 min-w-0 px-2 py-1 rounded-lg text-xs font-mono bg-zinc-100 dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    className="flex-1 min-w-0 px-2 py-1 rounded-lg text-xs font-mono bg-[var(--studio-elevated)] border border-[var(--studio-border)] text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-[var(--studio-accent-ring)]"
                   />
                 </div>
 
@@ -861,7 +861,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                       style={{ backgroundColor: preset.hex }}
                       className={`w-full aspect-square rounded-md border transition-transform hover:scale-110 ${
                         activePage?.theme === 'custom' && currentCustomHex === preset.hex
-                          ? 'ring-2 ring-sky-500 border-white'
+                          ? 'ring-2 ring-[var(--studio-accent)] border-white'
                           : 'border-zinc-400/40'
                       }`}
                     />
@@ -899,7 +899,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                   <div
                     role="group"
                     aria-label="Page orientation"
-                    className="flex items-center gap-0.5 p-0.5 rounded-xl bg-zinc-200/70 dark:bg-[#171b24] border border-zinc-200/90 dark:border-white/[0.08] shrink-0"
+                    className="flex items-center gap-0.5 p-0.5 rounded-xl bg-[var(--studio-elevated)] border border-[var(--studio-border)] shrink-0"
                   >
                     <button
                       type="button"
@@ -911,7 +911,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                       title="Portrait"
                       className={`p-1.5 rounded-lg transition-colors disabled:opacity-35 ${
                         !isSquarePage && detectedSize.orientation === 'portrait'
-                          ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                          ? 'bg-[var(--studio-card)] text-zinc-900 dark:text-white shadow-sm'
                           : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
                       }`}
                     >
@@ -929,7 +929,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                       title="Landscape"
                       className={`p-1.5 rounded-lg transition-colors disabled:opacity-35 ${
                         !isSquarePage && detectedSize.orientation === 'landscape'
-                          ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                          ? 'bg-[var(--studio-card)] text-zinc-900 dark:text-white shadow-sm'
                           : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
                       }`}
                     >
@@ -952,7 +952,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
       </div>
 
       {/* Pages Navigator Header */}
-      <div className="px-3.5 py-2.5 space-y-2 border-b border-zinc-200/80 dark:border-white/[0.07]">
+      <div className="px-3.5 py-2.5 space-y-2 border-b border-[var(--studio-border)]">
         <div className="flex items-center justify-between gap-1.5">
           <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-200 tabular-nums whitespace-nowrap shrink-0">
             {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
@@ -962,7 +962,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
             <div
               role="group"
               aria-label="Sidebar view mode"
-              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-200/75 dark:bg-white/[0.05] border border-zinc-200/90 dark:border-white/[0.07]"
+              className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--studio-elevated)] border border-[var(--studio-border)]"
             >
               <button
                 type="button"
@@ -971,7 +971,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                 onClick={() => onChangeViewMode('preview')}
                 className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === 'preview'
-                    ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                    ? 'bg-[var(--studio-card)] text-zinc-900 dark:text-white shadow-sm'
                     : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
                 }`}
               >
@@ -984,7 +984,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                 onClick={() => onChangeViewMode('compact')}
                 className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   viewMode === 'compact'
-                    ? 'bg-white dark:bg-white/[0.14] text-zinc-900 dark:text-white shadow-sm'
+                    ? 'bg-[var(--studio-card)] text-zinc-900 dark:text-white shadow-sm'
                     : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
                 }`}
               >
@@ -999,9 +999,9 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
               aria-label="Open page grid overview"
               title="All Pages Grid Overview (G)"
               onClick={onOpenGridOverview}
-              className="p-1.5 rounded-lg bg-white dark:bg-white/[0.05] border border-zinc-200/80 dark:border-white/[0.07] hover:bg-zinc-100 dark:hover:bg-white/[0.1] text-zinc-600 dark:text-zinc-300 transition-colors shrink-0"
+              className="p-1.5 rounded-lg bg-[var(--studio-elevated)] border border-[var(--studio-border)] hover:opacity-90 text-zinc-600 dark:text-zinc-300 transition-colors shrink-0"
             >
-              <LayoutGrid className="w-3.5 h-3.5 text-sky-500" />
+              <LayoutGrid className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
             </button>
           </div>
         </div>
@@ -1018,9 +1018,9 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
               if (onTriggerAddPdf) onTriggerAddPdf(fallback);
               else fallback();
             }}
-            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-white/[0.05] border border-zinc-200/90 dark:border-white/[0.08] hover:bg-zinc-100 dark:hover:bg-white/[0.1] disabled:opacity-50 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--studio-elevated)] border border-[var(--studio-border)] hover:opacity-90 disabled:opacity-50 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
           >
-            <FileUp className="w-3.5 h-3.5 text-sky-500" />
+            <FileUp className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
             <span>Add PDF</span>
           </button>
           <input
@@ -1038,7 +1038,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
           <button
             type="button"
             onClick={onAddBlankPage}
-            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 dark:bg-sky-500 dark:hover:bg-sky-400 text-white dark:text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 shadow-sm"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
             <span>Add Page</span>
