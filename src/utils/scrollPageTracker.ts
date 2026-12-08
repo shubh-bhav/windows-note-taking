@@ -42,3 +42,43 @@ export function findCenteredPageId(
 
   return bestCenterMatch ?? bestVisibleId;
 }
+
+/**
+ * Computes which pages intersect the viewport expanded by `marginPx` vertically.
+ */
+export function collectNearPageIds(
+  rects: PageViewportRect[],
+  viewportTop: number,
+  viewportBottom: number,
+  marginPx = 1200
+): Set<string> {
+  const near = new Set<string>();
+  const minTop = viewportTop - marginPx;
+  const maxBottom = viewportBottom + marginPx;
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    if (r.bottom >= minTop && r.top <= maxBottom) {
+      near.add(r.pageId);
+    }
+  }
+  return near;
+}
+
+/**
+ * Guarantees that the active page, adjacent previous/next pages (±2), and any
+ * observer-tracked near pages remain rendered during rapid scrolling or drawing.
+ */
+export function isPageNearViewport(params: {
+  pageId: string;
+  pageIndex: number;
+  activePageIndex: number;
+  nearPageIds: ReadonlySet<string>;
+  hasIntersectionObserver: boolean;
+}): boolean {
+  const { pageId, pageIndex, activePageIndex, nearPageIds, hasIntersectionObserver } = params;
+  if (!hasIntersectionObserver) return true;
+  if (nearPageIds.has(pageId)) return true;
+  if (activePageIndex >= 0 && Math.abs(pageIndex - activePageIndex) <= 2) return true;
+  return nearPageIds.size === 0 && pageIndex < 3;
+}
+

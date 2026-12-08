@@ -2,7 +2,7 @@ import { drawStrokeOnCanvas } from '../engine/inkEngine';
 import { NotePage, Stroke } from '../types/notebook';
 
 export type SidebarViewMode = 'preview' | 'compact';
-export type GridOverviewFilter = 'all' | 'titled' | 'pdf';
+export type GridOverviewFilter = 'all' | 'titled' | 'bookmarked' | 'pdf';
 
 export const THUMBNAIL_WIDTH_CSS = 148;
 const MAX_THUMBNAIL_CACHE_ENTRIES = 80;
@@ -115,6 +115,7 @@ export function filterOverviewPages(
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
     if (filter === 'titled' && !(page.label && page.label.trim().length > 0)) continue;
+    if (filter === 'bookmarked' && !page.bookmarked) continue;
     if (filter === 'pdf' && !page.pdfRef) continue;
 
     if (q.length > 0) {

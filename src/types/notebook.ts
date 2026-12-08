@@ -1,9 +1,18 @@
 export type PenToolKind = 'fountain' | 'ballpoint' | 'highlighter';
-export type ToolKind = PenToolKind | 'eraser' | 'lasso' | 'pan';
+export type ToolKind = PenToolKind | 'eraser' | 'lasso' | 'pan' | 'shape';
 export type EraserMode = 'stroke' | 'precision';
 export type PageTemplate = 'blank' | 'ruled' | 'grid' | 'dotted' | 'cornell';
 export type PageTheme = 'pitch-black' | 'dark-slate' | 'warm-paper' | 'pure-white' | 'custom';
-export type ShapeKind = 'line' | 'arrow' | 'rectangle' | 'circle' | 'triangle';
+export type ShapeKind =
+  | 'line'
+  | 'arrow'
+  | 'rectangle'
+  | 'circle'
+  | 'triangle'
+  | 'diamond'
+  | 'star'
+  | 'axes';
+export type StickyNoteColor = 'amber' | 'coral' | 'sage' | 'sky' | 'lavender';
 export type DockAnchor = 'bottom' | 'top' | 'left';
 export type StudioThemeId =
   | 'amber-ember'
@@ -87,6 +96,36 @@ export interface PageText {
   zIndex: number;
 }
 
+export interface StickyNote {
+  id: string;
+  content: string;
+  color: StickyNoteColor;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  collapsed?: boolean;
+  zIndex: number;
+  createdAt: number;
+}
+
+export interface RulerState {
+  x: number;
+  y: number;
+  angleDeg: number;
+  length: number;
+  height: number;
+}
+
+export interface ZoomBoxState {
+  pageId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  zoom: number;
+}
+
 export interface PdfPageRef {
   pdfAssetId: string;
   pageIndex: number;
@@ -104,6 +143,8 @@ export interface NotePage {
   strokes: Stroke[];
   images: PageImage[];
   texts?: PageText[];
+  stickyNotes?: StickyNote[];
+  bookmarked?: boolean;
   pdfRef?: PdfPageRef;
   label?: string;
 }
@@ -121,6 +162,7 @@ export interface Notebook {
   coverId?: NotebookCoverId;
   folderId?: string | null;
   starred?: boolean;
+  trashedAt?: number;
   pages: NotePage[];
 }
 

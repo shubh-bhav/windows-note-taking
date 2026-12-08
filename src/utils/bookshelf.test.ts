@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { Notebook } from '../types/notebook';
 import {
   NOTEBOOK_COVERS,
+  TRASH_RETENTION_MS,
   chunkNotebooksIntoShelves,
   computeFolderCounts,
   createNotebookFolder,
   filterAndSortNotebooks,
   getShelfColumnsForWidth,
+  getTrashDaysRemaining,
   normalizeFolders,
+  purgeExpiredTrashNotebooks,
   resolveNotebookCover,
 } from './bookshelf';
 
@@ -85,7 +88,7 @@ describe('bookshelf utilities', () => {
     assert.equal(normalized[1].color, '#38bdf8');
   });
 
-  it('computes counts and filters/sorts notebooks by folder, starred, PDF, and page titles', () => {
+  it('computes counts and filters/sorts notebooks by folder, starred, bookmarks, PDF, and trash', () => {
     const folders = [
       { id: 'f-sci', name: 'Science', color: '#38bdf8', createdAt: 100 },
       { id: 'f-art', name: 'Design', color: '#fb7185', createdAt: 200 },
@@ -106,6 +109,7 @@ describe('bookshelf utilities', () => {
             theme: 'pitch-black',
             strokes: [],
             images: [],
+            bookmarked: true,
             label: 'Wavefunctions',
           },
         ],
@@ -145,12 +149,22 @@ describe('bookshelf utilities', () => {
         starred: true,
         updatedAt: 1000,
       }),
+      makeNb({
+        id: 'n-trashed',
+        title: 'Old Lab Notes',
+        folderId: 'f-sci',
+        starred: true,
+        trashedAt: 9000,
+        updatedAt: 9000,
+      }),
     ];
 
     const counts = computeFolderCounts(notebooks, folders);
     assert.equal(counts.all, 3);
     assert.equal(counts.starred, 2);
+    assert.equal(counts.bookmarks, 1);
     assert.equal(counts.pdf, 1);
+    assert.equal(counts.trash, 1);
     assert.equal(counts.byFolder['f-sci'], 2);
     assert.equal(counts.byFolder['f-art'], 1);
 
@@ -159,8 +173,16 @@ describe('bookshelf utilities', () => {
       ['n1', 'n3']
     );
     assert.deepEqual(
+      filterAndSortNotebooks(notebooks, { filter: 'bookmarks' }).map((n) => n.id),
+      ['n1']
+    );
+    assert.deepEqual(
       filterAndSortNotebooks(notebooks, { filter: 'pdf' }).map((n) => n.id),
       ['n2']
+    );
+    assert.deepEqual(
+      filterAndSortNotebooks(notebooks, { filter: 'trash' }).map((n) => n.id),
+      ['n-trashed']
     );
     assert.deepEqual(
       filterAndSortNotebooks(notebooks, { filter: { folderId: 'f-sci' }, sortBy: 'pages' }).map(
@@ -173,6 +195,23 @@ describe('bookshelf utilities', () => {
         (n) => n.id
       ),
       ['n1']
+    );
+  });
+
+  it('computes trash retention remaining days and purges notebooks older than 30 days', () => {
+    const now = 100_000_000_000;
+    assert.equal(getTrashDaysRemaining(now - 5 * 24 * 60 * 60 * 1000, now), 25);
+    assert.equal(getTrashDaysRemaining(now - TRASH_RETENTION_MS - 1000, now), 0);
+
+    const fresh = makeNb({ id: 'keep', title: 'Keep', trashedAt: now - 2 * 24 * 60 * 60 * 1000 });
+    const expired = makeNb({ id: 'drop', title: 'Drop', trashedAt: now - TRASH_RETENTION_MS - 10 });
+    const active = makeNb({ id: 'active', title: 'Active' });
+
+    const result = purgeExpiredTrashNotebooks([fresh, expired, active], now);
+    assert.deepEqual(result.purgedIds, ['drop']);
+    assert.deepEqual(
+      result.kept.map((n) => n.id),
+      ['keep', 'active']
     );
   });
 

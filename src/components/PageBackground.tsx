@@ -65,7 +65,8 @@ export const PageBackground: React.FC<PageBackgroundProps> = React.memo(
         >
           <canvas
             ref={canvasRef}
-            className="w-full h-full block"
+            className="w-full h-full"
+            style={{ display: isNearViewport ? 'block' : 'none' }}
             aria-label={`PDF page ${page.pdfRef.pageIndex + 1}`}
           />
         </div>

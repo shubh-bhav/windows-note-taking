@@ -1,9 +1,20 @@
 import { degrees, PDFDocument, PDFFont, rgb, StandardFonts } from 'pdf-lib';
 import { strokeToSvgPath } from '../engine/inkEngine';
-import { Notebook, PageImage, PageText } from '../types/notebook';
+import { Notebook, PageImage, PageText, StickyNote, StickyNoteColor } from '../types/notebook';
 import { getPagePalette, isDarkPageTheme } from './pageColor';
 import { getCornellLayout } from './pageSizes';
 import { getPdfAsset } from './storage';
+
+const STICKY_PDF_COLORS: Record<
+  StickyNoteColor,
+  { bg: [number, number, number]; border: [number, number, number]; text: [number, number, number] }
+> = {
+  amber: { bg: [0.996, 0.953, 0.78], border: [0.85, 0.65, 0.2], text: [0.27, 0.16, 0.04] },
+  coral: { bg: [1, 0.894, 0.902], border: [0.88, 0.42, 0.48], text: [0.3, 0.08, 0.12] },
+  sage: { bg: [0.863, 0.969, 0.886], border: [0.3, 0.66, 0.44], text: [0.06, 0.25, 0.14] },
+  sky: { bg: [0.878, 0.949, 0.996], border: [0.25, 0.56, 0.85], text: [0.07, 0.18, 0.34] },
+  lavender: { bg: [0.937, 0.914, 0.996], border: [0.54, 0.42, 0.84], text: [0.19, 0.12, 0.36] },
+};
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace('#', '');
@@ -301,6 +312,53 @@ export async function exportNotebookToPdf(
           color: rgb(tc.r, tc.g, tc.b),
         });
       });
+    }
+
+    const sortedStickies: StickyNote[] = [...(page.stickyNotes ?? [])].sort(
+      (a, b) => a.zIndex - b.zIndex
+    );
+    for (const sticky of sortedStickies) {
+      if (sticky.collapsed && !sticky.content.trim()) continue;
+      const palette = STICKY_PDF_COLORS[sticky.color] ?? STICKY_PDF_COLORS.amber;
+      const boxW = sticky.width * scaleToPdf;
+      const boxH = (sticky.collapsed ? 34 : sticky.height) * scaleToPdf;
+      const boxX = sticky.x * scaleToPdf;
+      const boxTopPdf = pdfH - sticky.y * scaleToPdf;
+      const pad = 10 * scaleToPdf;
+      const fontSize = Math.max(8, 12.5 * scaleToPdf);
+
+      pdfPage.drawRectangle({
+        x: boxX,
+        y: boxTopPdf - boxH,
+        width: boxW,
+        height: boxH,
+        color: rgb(palette.bg[0], palette.bg[1], palette.bg[2]),
+        borderColor: rgb(palette.border[0], palette.border[1], palette.border[2]),
+        borderWidth: 0.9,
+      });
+
+      const contentText = sticky.content.trim();
+      if (contentText && !sticky.collapsed) {
+        const lines = wrapTextLines(
+          contentText,
+          helveticaFont,
+          fontSize,
+          Math.max(24, boxW - pad * 2)
+        );
+        const lineHeight = fontSize * 1.42;
+        lines.forEach((line, idx) => {
+          const yPos = boxTopPdf - pad - fontSize - idx * lineHeight;
+          if (yPos < boxTopPdf - boxH + 6 * scaleToPdf) return;
+          if (!line) return;
+          pdfPage.drawText(line, {
+            x: boxX + pad,
+            y: yPos,
+            size: fontSize,
+            font: helveticaFont,
+            color: rgb(palette.text[0], palette.text[1], palette.text[2]),
+          });
+        });
+      }
     }
 
     const orderedStrokes = [

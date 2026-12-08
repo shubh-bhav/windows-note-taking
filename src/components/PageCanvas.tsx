@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Bookmark } from 'lucide-react';
 import {
   BoundingBox,
   canAppendIncrementalStroke,
@@ -15,18 +16,27 @@ import {
   NotePage,
   PageText,
   PenToolKind,
+  RulerState,
   SelectionState,
   ShapeKind,
+  StickyNote,
   Stroke,
   StrokePoint,
   ToolKind,
+  ZoomBoxState,
 } from '../types/notebook';
 import { ContextMenuState } from './CanvasContextMenu';
 import { ImageLayer } from './ImageLayer';
 import { LassoOverlay } from './LassoOverlay';
 import { PageBackground } from './PageBackground';
+import { RulerOverlay } from './RulerOverlay';
+import { StickyNoteLayer } from './StickyNoteLayer';
 import { TextLayer } from './TextLayer';
 import { isDarkPageTheme } from '../utils/pageColor';
+import {
+  buildShapePresetPoints,
+  projectPointToRulerEdge,
+} from '../utils/studioLogic';
 
 interface PageCanvasProps {
   page: NotePage;
@@ -36,6 +46,7 @@ interface PageCanvasProps {
   zoom: number;
   settledZoom?: number;
   activeTool: ToolKind;
+  activeShapeKind?: ShapeKind;
   penColor: string;
   penWidthMm: number;
   penOpacity: number;
@@ -46,8 +57,11 @@ interface PageCanvasProps {
   spacePanning: boolean;
   selectedImageId: string | null;
   selectedTextId: string | null;
+  selectedStickyNoteId?: string | null;
   editingTextId: string | null;
   selection: SelectionState | null;
+  activeRuler?: RulerState | null;
+  zoomBox?: ZoomBoxState | null;
   onActivatePage: (pageId: string) => void;
   onCanvasPointerDown?: () => void;
   onDrawingStateChange?: (isDrawing: boolean) => void;
@@ -67,6 +81,18 @@ interface PageCanvasProps {
   onUpdateText: (pageId: string, textId: string, patch: Partial<PageText>, commit?: boolean) => void;
   onDeleteText: (pageId: string, textId: string) => void;
   onDuplicateText: (pageId: string, textId: string) => void;
+  onSelectStickyNote?: (id: string | null) => void;
+  onUpdateStickyNote?: (
+    pageId: string,
+    id: string,
+    patch: Partial<StickyNote>,
+    commit?: boolean
+  ) => void;
+  onDeleteStickyNote?: (pageId: string, id: string) => void;
+  onUpdateRuler?: (next: RulerState) => void;
+  onCloseRuler?: () => void;
+  onMoveZoomBox?: (x: number, y: number) => void;
+  onToggleBookmark?: (pageId: string) => void;
   onOpenContextMenu: (menu: ContextMenuState) => void;
   onHoverPagePoint?: (pageId: string, pt: Vec2) => void;
   onDropImageFiles: (pageId: string, files: File[], x: number, y: number) => void;
@@ -85,6 +111,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     zoom,
     settledZoom,
     activeTool,
+    activeShapeKind = 'rectangle',
     penColor,
     penWidthMm,
     penOpacity,
@@ -95,8 +122,11 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     spacePanning,
     selectedImageId,
     selectedTextId,
+    selectedStickyNoteId = null,
     editingTextId,
     selection,
+    activeRuler = null,
+    zoomBox = null,
     onActivatePage,
     onCanvasPointerDown,
     onDrawingStateChange,
@@ -116,6 +146,13 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     onUpdateText,
     onDeleteText,
     onDuplicateText,
+    onSelectStickyNote,
+    onUpdateStickyNote,
+    onDeleteStickyNote,
+    onUpdateRuler,
+    onCloseRuler,
+    onMoveZoomBox,
+    onToggleBookmark,
     onOpenContextMenu,
     onHoverPagePoint,
     onDropImageFiles,
@@ -141,6 +178,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const tempEraserRef = useRef(false);
     const activePointsRef = useRef<StrokePoint[]>([]);
     const lassoPointsRef = useRef<Vec2[]>([]);
+    const shapeOriginRef = useRef<StrokePoint | null>(null);
     const snapTimerRef = useRef<number | null>(null);
     const snapAnchorRef = useRef<Vec2 | null>(null);
     const snappedShapeRef = useRef<{ shapeType: ShapeKind; points: StrokePoint[] } | null>(null);
@@ -148,8 +186,15 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const rafIdRef = useRef<number | null>(null);
     const surfaceRectRef = useRef<DOMRect | null>(null);
     const processRawPointerEventRef = useRef<(ev: PointerEvent) => void>(() => {});
+    const zoomReticleDragRef = useRef<{
+      startX: number;
+      startY: number;
+      originX: number;
+      originY: number;
+    } | null>(null);
 
     const [snapToast, setSnapToast] = useState<string | null>(null);
+    const [snappedRulerEdge, setSnappedRulerEdge] = useState<'top' | 'bottom' | null>(null);
     const [isDragOver, setIsDragOver] = useState(false);
 
     const scaledW = Math.round(page.width * zoom);
@@ -179,6 +224,10 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       [selectionKey]
     );
 
+    const getLiveInkContext = useCallback((canvas: HTMLCanvasElement): CanvasRenderingContext2D | null => {
+      return canvas.getContext('2d');
+    }, []);
+
     const clearSnapTimer = () => {
       if (snapTimerRef.current !== null) {
         window.clearTimeout(snapTimerRef.current);
@@ -189,7 +238,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const clearLiveLayers = useCallback(() => {
       const liveCanvas = liveInkCanvasRef.current;
       if (liveCanvas && liveCanvas.width > 0 && liveCanvas.height > 0) {
-        const ctx = liveCanvas.getContext('2d');
+        const ctx = getLiveInkContext(liveCanvas);
         if (ctx) {
           ctx.setTransform(1, 0, 0, 1, 0, 0);
           const prev = liveDirtyRectRef.current;
@@ -212,7 +261,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (liveLassoPathRef.current) {
         liveLassoPathRef.current.setAttribute('d', '');
       }
-    }, [page.width, page.height]);
+    }, [getLiveInkContext, page.width, page.height]);
 
     // Release live canvas GPU memory on inactive or off-screen pages when idle
     useEffect(() => {
@@ -398,7 +447,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (
         effectiveTool === 'highlighter' ||
         effectiveTool === 'fountain' ||
-        effectiveTool === 'ballpoint'
+        effectiveTool === 'ballpoint' ||
+        effectiveTool === 'shape'
       ) {
         const liveCanvas = liveInkCanvasRef.current;
         if (!liveCanvas) return;
@@ -407,7 +457,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           liveCanvas.height = pixelH;
           liveDirtyRectRef.current = null;
         }
-        const ctx = liveCanvas.getContext('2d');
+        const ctx = getLiveInkContext(liveCanvas);
         if (!ctx) return;
 
         const scaleX = pixelW / page.width;
@@ -427,12 +477,14 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
 
         const snapped = snappedShapeRef.current;
         const pts = snapped ? snapped.points : activePointsRef.current;
+        const renderTool: PenToolKind =
+          effectiveTool === 'shape' ? 'ballpoint' : (effectiveTool as PenToolKind);
         ctx.save();
         ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
         liveDirtyRectRef.current = drawLiveStrokeOnCanvas(
           ctx,
           pts,
-          effectiveTool,
+          renderTool,
           penWidthMm,
           penColor,
           penOpacity,
@@ -441,12 +493,28 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         );
         ctx.restore();
       }
-    }, [activeTool, penWidthMm, penColor, penOpacity, pixelW, pixelH, page.width, page.height]);
+    }, [
+      activeTool,
+      getLiveInkContext,
+      penWidthMm,
+      penColor,
+      penOpacity,
+      pixelW,
+      pixelH,
+      page.width,
+      page.height,
+    ]);
 
     const scheduleLiveRender = useCallback(() => {
       if (rafIdRef.current !== null) return;
       rafIdRef.current = window.requestAnimationFrame(flushLiveRender);
     }, [flushLiveRender]);
+
+    useLayoutEffect(() => {
+      if (isActivePage && isNearViewport && isDrawingRef.current) {
+        flushLiveRender();
+      }
+    }, [isActivePage, isNearViewport, flushLiveRender]);
 
     useEffect(() => {
       const invalidateRect = () => {
@@ -533,6 +601,25 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           return;
         }
 
+        if (effectiveTool === 'shape' && shapeOriginRef.current) {
+          const refEv = fallbackEvent ?? events[events.length - 1];
+          if (refEv) {
+            const pt = getPageCoords(refEv.clientX, refEv.clientY);
+            const endPt: StrokePoint = {
+              x: pt.x,
+              y: pt.y,
+              pressure: shapeOriginRef.current.pressure,
+              t: refEv.timeStamp,
+            };
+            snappedShapeRef.current = {
+              shapeType: activeShapeKind,
+              points: buildShapePresetPoints(activeShapeKind, shapeOriginRef.current, endPt),
+            };
+            scheduleLiveRender();
+          }
+          return;
+        }
+
         if (snappedShapeRef.current) {
           const refEv = fallbackEvent ?? events[events.length - 1];
           if (refEv && snappedShapeRef.current.shapeType === 'line') {
@@ -549,10 +636,20 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
 
         const minStep = clamp(0.65 / zoom, 0.25, 1.0);
         let addedInk = false;
+        let nextRulerEdge: 'top' | 'bottom' | null = null;
 
         for (const ev of events) {
           if (ev.timeStamp < lastRecordedTimeRef.current) continue;
-          const p = getPageCoords(ev.clientX, ev.clientY);
+          let p = getPageCoords(ev.clientX, ev.clientY);
+          let snappedOnRuler = false;
+          if (activeRuler && isActivePage && !ev.altKey) {
+            const proj = projectPointToRulerEdge(p, activeRuler, 24);
+            if (proj.snapped) {
+              p = { x: proj.x, y: proj.y };
+              snappedOnRuler = true;
+              nextRulerEdge = proj.edge;
+            }
+          }
           const prev = activePointsRef.current[activePointsRef.current.length - 1];
 
           if (ev.timeStamp === lastRecordedTimeRef.current && prev && dist(prev, p) < 0.15) {
@@ -566,10 +663,18 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
             addedInk = true;
           }
 
-          if (shapeSnapEnabled && (!snapAnchorRef.current || dist(snapAnchorRef.current, p) > 6)) {
+          if (
+            shapeSnapEnabled &&
+            !snappedOnRuler &&
+            (!snapAnchorRef.current || dist(snapAnchorRef.current, p) > 6)
+          ) {
             snapAnchorRef.current = p;
             scheduleShapeSnap(effectiveTool as PenToolKind);
           }
+        }
+
+        if (activeRuler) {
+          setSnappedRulerEdge((curr) => (curr === nextRulerEdge ? curr : nextRulerEdge));
         }
 
         if (addedInk) {
@@ -577,9 +682,12 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         }
       },
       [
+        activeRuler,
+        activeShapeKind,
         activeTool,
         computePointPressure,
         getPageCoords,
+        isActivePage,
         onEraseAt,
         page.id,
         scheduleLiveRender,
@@ -630,6 +738,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       onCanvasPointerDown?.();
       onActivatePage(page.id);
       if (selectedTextId) onSelectText(null);
+      if (selectedStickyNoteId) onSelectStickyNote?.(null);
       if (editingTextId) onStopEditText();
 
       if (spacePanning || activeTool === 'pan') return;
@@ -645,14 +754,17 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       }
       surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
 
-      const pt = getPageCoords(e.clientX, e.clientY);
+      let pt = getPageCoords(e.clientX, e.clientY);
 
       if (selectedImageId) onSelectImage(null);
       if (selection && activeTool !== 'lasso') onClearSelection();
 
       const useEraser =
         isBarrelButton &&
-        (activeTool === 'fountain' || activeTool === 'ballpoint' || activeTool === 'highlighter');
+        (activeTool === 'fountain' ||
+          activeTool === 'ballpoint' ||
+          activeTool === 'highlighter' ||
+          activeTool === 'shape');
       tempEraserRef.current = useEraser;
       const effectiveTool = useEraser ? 'eraser' : activeTool;
 
@@ -661,6 +773,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       activePointerIdRef.current = e.pointerId;
       lastRecordedTimeRef.current = e.timeStamp;
       snappedShapeRef.current = null;
+      shapeOriginRef.current = null;
       clearLiveLayers();
       setSnapToast(null);
       updateCursorOverlay(pt, true);
@@ -679,9 +792,35 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       }
 
       const pressure = computePointPressure(e.nativeEvent);
+
+      if (effectiveTool === 'shape') {
+        const originPt: StrokePoint = { x: pt.x, y: pt.y, pressure, t: e.timeStamp };
+        shapeOriginRef.current = originPt;
+        snappedShapeRef.current = {
+          shapeType: activeShapeKind,
+          points: buildShapePresetPoints(activeShapeKind, originPt, originPt),
+        };
+        scheduleLiveRender();
+        return;
+      }
+
+      let snappedOnRuler = false;
+      if (activeRuler && isActivePage && !e.altKey) {
+        const proj = projectPointToRulerEdge(pt, activeRuler, 24);
+        if (proj.snapped) {
+          pt = { x: proj.x, y: proj.y };
+          snappedOnRuler = true;
+          setSnappedRulerEdge(proj.edge);
+        } else {
+          setSnappedRulerEdge(null);
+        }
+      }
+
       activePointsRef.current = [{ x: pt.x, y: pt.y, pressure, t: e.timeStamp }];
       snapAnchorRef.current = pt;
-      scheduleShapeSnap(effectiveTool as PenToolKind);
+      if (!snappedOnRuler) {
+        scheduleShapeSnap(effectiveTool as PenToolKind);
+      }
       scheduleLiveRender();
     };
 
@@ -748,6 +887,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       onDrawingStateChange?.(false);
       activePointerIdRef.current = null;
       tempEraserRef.current = false;
+      setSnappedRulerEdge(null);
       updateCursorOverlay(endPt, false);
 
       if (effectiveTool === 'eraser') {
@@ -769,17 +909,53 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         return;
       }
 
+      if (effectiveTool === 'shape') {
+        const origin = shapeOriginRef.current;
+        shapeOriginRef.current = null;
+        snappedShapeRef.current = null;
+        if (!origin || dist(origin, endPt) < 6) {
+          clearLiveLayers();
+          return;
+        }
+        const shapePts = buildShapePresetPoints(activeShapeKind, origin, {
+          x: endPt.x,
+          y: endPt.y,
+          pressure: origin.pressure,
+          t: e.timeStamp,
+        });
+        const stroke: Stroke = {
+          id: `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+          tool: 'ballpoint',
+          color: penColor,
+          widthMm: penWidthMm,
+          opacity: penOpacity,
+          points: shapePts,
+          isShape: true,
+          shapeType: activeShapeKind,
+          createdAt: Date.now(),
+        };
+        onCommitStroke(page.id, stroke);
+        return;
+      }
+
       // Append final lift coordinate if it extends beyond last move sample
       if (!snappedShapeRef.current && activePointsRef.current.length > 0) {
+        let liftPt = endPt;
+        if (activeRuler && isActivePage && !e.altKey) {
+          const proj = projectPointToRulerEdge(endPt, activeRuler, 24);
+          if (proj.snapped) {
+            liftPt = { x: proj.x, y: proj.y };
+          }
+        }
         const last = activePointsRef.current[activePointsRef.current.length - 1];
-        if (dist(last, endPt) >= 0.35) {
+        if (dist(last, liftPt) >= 0.35) {
           const endPressure =
             e.nativeEvent.pointerType === 'pen'
               ? clamp(e.nativeEvent.pressure > 0 ? e.nativeEvent.pressure : last.pressure * 0.6, 0.06, 1)
-              : computePointPressure(e.nativeEvent, last, endPt);
+              : computePointPressure(e.nativeEvent, last, liftPt);
           activePointsRef.current.push({
-            x: endPt.x,
-            y: endPt.y,
+            x: liftPt.x,
+            y: liftPt.y,
             pressure: endPressure,
             t: e.timeStamp,
           });
@@ -887,7 +1063,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       <div className="flex flex-col items-center">
         <div
           style={{ width: `${scaledW}px` }}
-          className="mb-1 px-0.5 flex items-center justify-between gap-2 text-[11px] leading-none text-zinc-500 dark:text-zinc-500 tabular-nums select-none"
+          className="mb-0.5 px-0.5 flex items-center justify-between gap-2 text-[11px] leading-none text-zinc-500 dark:text-zinc-500 tabular-nums select-none"
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <span
@@ -908,11 +1084,30 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
               </>
             )}
           </div>
-          {page.pdfRef && (
-            <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500 shrink-0">
-              PDF
-            </span>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {page.pdfRef && (
+              <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+                PDF
+              </span>
+            )}
+            {onToggleBookmark && (
+              <button
+                type="button"
+                title={page.bookmarked ? 'Remove page bookmark' : 'Bookmark this page'}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleBookmark(page.id);
+                }}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors ${
+                  page.bookmarked
+                    ? 'text-[var(--studio-accent-text)] bg-[var(--studio-accent-soft)]'
+                    : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
+                }`}
+              >
+                <Bookmark size={12} fill={page.bookmarked ? 'currentColor' : 'none'} />
+              </button>
+            )}
+          </div>
         </div>
         <div
           ref={surfaceRef}
@@ -933,7 +1128,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           onDragOver={handleDragOver}
           onDragLeave={() => setIsDragOver(false)}
           onDrop={handleDrop}
-          style={{ width: `${scaledW}px`, height: `${scaledH}px`, contain: 'layout style paint' }}
+          style={{ width: `${scaledW}px`, height: `${scaledH}px`, contain: 'layout style' }}
           className={`relative rounded-[8px] overflow-hidden ink-surface ${cursorClass} ${
             isActivePage
               ? 'ring-1 ring-[var(--studio-accent-ring)] shadow-[0_14px_40px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_24px_60px_-16px_rgba(0,0,0,0.72)]'
@@ -1001,7 +1196,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
             data-layer="highlighter"
             className="absolute inset-0 pointer-events-none"
             style={{
-              display: hasHighlighterStrokes ? 'block' : 'none',
+              display: isNearViewport && hasHighlighterStrokes ? 'block' : 'none',
               width: `${scaledW}px`,
               height: `${scaledH}px`,
               mixBlendMode: isDarkPaper ? undefined : 'multiply',
@@ -1016,24 +1211,25 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
             data-layer="ink"
             className="absolute inset-0 pointer-events-none"
             style={{
+              display: isNearViewport ? 'block' : 'none',
               width: `${scaledW}px`,
               height: `${scaledH}px`,
-              transform: isActivePage && isNearViewport ? 'translateZ(0)' : undefined,
             }}
           />
-          <canvas
-            ref={liveInkCanvasRef}
-            width={isActivePage && isNearViewport ? pixelW : 0}
-            height={isActivePage && isNearViewport ? pixelH : 0}
-            data-layer="live-ink"
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              width: `${scaledW}px`,
-              height: `${scaledH}px`,
-              mixBlendMode: activeTool === 'highlighter' && !isDarkPaper ? 'multiply' : undefined,
-              transform: isActivePage && isNearViewport ? 'translateZ(0)' : undefined,
-            }}
-          />
+          {isActivePage && isNearViewport && (
+            <canvas
+              ref={liveInkCanvasRef}
+              width={pixelW}
+              height={pixelH}
+              data-layer="live-ink"
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                width: `${scaledW}px`,
+                height: `${scaledH}px`,
+                mixBlendMode: activeTool === 'highlighter' && !isDarkPaper ? 'multiply' : undefined,
+              }}
+            />
+          )}
           {activeTool === 'lasso' && isActivePage && isNearViewport && (
             <svg
               viewBox={`0 0 ${page.width} ${page.height}`}
@@ -1086,13 +1282,112 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
             </div>
           )}
 
-          {/* 6. Pen Nib / Eraser Ring Indicator */}
+          {/* 6. Sticky Notes Layer + Zoom Box Target Reticle + Ruler Overlay */}
+          {((page.stickyNotes?.length ?? 0) > 0 ||
+            (zoomBox && zoomBox.pageId === page.id) ||
+            (activeRuler && isActivePage)) && (
+            <div
+              className="absolute top-0 left-0 origin-top-left pointer-events-none"
+              style={{
+                width: `${page.width}px`,
+                height: `${page.height}px`,
+                transform: `scale(${zoom})`,
+              }}
+            >
+              {(page.stickyNotes?.length ?? 0) > 0 && (
+                <StickyNoteLayer
+                  stickyNotes={page.stickyNotes ?? []}
+                  selectedStickyId={selectedStickyNoteId}
+                  interactive={activeTool === 'lasso' || activeTool === 'pan'}
+                  zoom={zoom}
+                  onSelectSticky={(id) => {
+                    onActivatePage(page.id);
+                    if (id) {
+                      onSelectImage(null);
+                      onSelectText(null);
+                    }
+                    onSelectStickyNote?.(id);
+                  }}
+                  onUpdateSticky={(id, patch, commit) =>
+                    onUpdateStickyNote?.(page.id, id, patch, commit)
+                  }
+                  onDeleteSticky={(id) => onDeleteStickyNote?.(page.id, id)}
+                />
+              )}
+
+              {zoomBox && zoomBox.pageId === page.id && onMoveZoomBox && (
+                <div
+                  data-testid="zoom-box-reticle"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    try {
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    zoomReticleDragRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      originX: zoomBox.x,
+                      originY: zoomBox.y,
+                    };
+                  }}
+                  onPointerMove={(e) => {
+                    const drag = zoomReticleDragRef.current;
+                    if (!drag) return;
+                    e.stopPropagation();
+                    const nx = clamp(
+                      drag.originX + (e.clientX - drag.startX) / zoom,
+                      0,
+                      Math.max(0, page.width - zoomBox.width)
+                    );
+                    const ny = clamp(
+                      drag.originY + (e.clientY - drag.startY) / zoom,
+                      0,
+                      Math.max(0, page.height - zoomBox.height)
+                    );
+                    onMoveZoomBox(Math.round(nx), Math.round(ny));
+                  }}
+                  onPointerUp={(e) => {
+                    if (!zoomReticleDragRef.current) return;
+                    e.stopPropagation();
+                    zoomReticleDragRef.current = null;
+                  }}
+                  style={{
+                    left: `${zoomBox.x}px`,
+                    top: `${zoomBox.y}px`,
+                    width: `${zoomBox.width}px`,
+                    height: `${zoomBox.height}px`,
+                  }}
+                  className="absolute z-20 pointer-events-auto border-2 border-[var(--studio-accent-solid)] bg-[var(--studio-accent-soft)]/35 rounded cursor-move shadow-sm"
+                  title="Drag zoom box target region across the page"
+                >
+                  <span className="absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-zinc-950/92 text-white border border-[var(--studio-accent-solid)] text-[10px] font-mono font-semibold whitespace-nowrap shadow-sm">
+                    Zoom Window
+                  </span>
+                </div>
+              )}
+
+              {activeRuler && isActivePage && onUpdateRuler && onCloseRuler && (
+                <RulerOverlay
+                  ruler={activeRuler}
+                  zoom={zoom}
+                  snappedEdge={snappedRulerEdge}
+                  onUpdateRuler={onUpdateRuler}
+                  onCloseRuler={onCloseRuler}
+                />
+              )}
+            </div>
+          )}
+
+          {/* 7. Pen Nib / Eraser Ring Indicator */}
           <div
             ref={cursorIndicatorRef}
             className="absolute top-0 left-0 rounded-full border pointer-events-none opacity-0"
           />
 
-          {/* 6. Lasso Transform Overlay */}
+          {/* 8. Lasso Transform Overlay */}
           {selection && selection.pageId === page.id && (
             <div
               className="absolute top-0 left-0 origin-top-left pointer-events-none"

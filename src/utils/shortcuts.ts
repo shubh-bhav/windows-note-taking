@@ -18,6 +18,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['P'], label: 'Fountain Pen' },
       { keys: ['B'], label: 'Ballpoint Pen' },
       { keys: ['H'], label: 'Highlighter' },
+      { keys: ['S'], label: 'Shapes Tool' },
       { keys: ['E'], label: 'Eraser' },
       { keys: ['L'], label: 'Lasso Select' },
       { keys: ['V'], label: 'Pan & Select' },
@@ -27,13 +28,14 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     id: 'navigation',
     title: 'Navigation & View',
     items: [
+      { keys: ['Ctrl', 'K'], label: 'Global Search across notebooks' },
       { keys: ['Space', 'Drag'], label: 'Pan around page' },
       { keys: ['G'], label: 'All Pages Grid Overview' },
       { keys: ['F'], label: 'Fullscreen Focus mode' },
-      { keys: ['Ctrl', '='], label: 'Zoom in' },
-      { keys: ['Ctrl', '-'], label: 'Zoom out' },
+      { keys: ['M'], label: 'Toggle Handwriting Zoom Box' },
+      { keys: ['R'], label: 'Toggle Straightedge Ruler' },
+      { keys: ['Ctrl', '='], label: 'Zoom in / out', detail: 'Ctrl + -' },
       { keys: ['Ctrl', '0'], label: 'Fit page to width' },
-      { keys: ['Ctrl', 'Scroll'], label: 'Smooth zoom' },
     ],
   },
   {
@@ -55,9 +57,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: 'Stylus, Tablet & Mouse',
     items: [
       { keys: ['Pen Button'], label: 'Barrel eraser while writing', detail: 'XP-Pen Eraser mode' },
-      { keys: ['Right-Click'], label: 'Paste, Add Text Box, Insert Image/PDF' },
+      { keys: ['Right-Click'], label: 'Paste, Sticky Note, Text Box, Image/PDF' },
       { keys: ['Hold Still'], label: 'Snap line, arrow, circle, or box' },
-      { keys: ['Drop File'], label: 'Drag & drop PDFs or images onto page' },
+      { keys: ['Ruler Edge'], label: 'Draw along straightedge to snap straight lines' },
     ],
   },
 ];

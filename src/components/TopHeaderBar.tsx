@@ -8,6 +8,7 @@ import {
   Maximize2,
   Minimize2,
   PanelLeft,
+  Search,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ interface TopHeaderBarProps {
   gridOverviewOpen: boolean;
   onToggleGridOverview: () => void;
   onOpenBookshelf: () => void;
+  onOpenSearch: () => void;
   uiDark: boolean;
   onToggleUiDark: () => void;
   onSetUiDark: (dark: boolean) => void;
@@ -57,6 +59,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
   gridOverviewOpen,
   onToggleGridOverview,
   onOpenBookshelf,
+  onOpenSearch,
   uiDark,
   onToggleUiDark,
   onSetUiDark,
@@ -188,9 +191,21 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
         </div>
       </div>
 
-      {/* Right Zone: Utilities, Studio Theme Picker & Primary Export Action */}
+      {/* Right Zone: Search, Utilities, Studio Theme Picker & Primary Export Action */}
       <div className="relative flex items-center gap-0.5 sm:gap-1.5 shrink-0">
         {pwaButton}
+
+        <button
+          type="button"
+          data-testid="global-search-button"
+          aria-label="Global search (Ctrl+K)"
+          title="Search notebooks & notes (Ctrl+K)"
+          onClick={onOpenSearch}
+          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06] border border-transparent hover:border-[var(--studio-border)] transition-colors whitespace-nowrap shrink-0"
+        >
+          <Search className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
+          <span className="hidden lg:inline">Search</span>
+        </button>
 
         <button
           type="button"

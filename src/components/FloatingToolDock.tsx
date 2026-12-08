@@ -13,15 +13,29 @@ import {
   PanelTop,
   PenTool,
   Redo2,
+  Ruler,
+  ScanSearch,
   Shapes,
   SlidersHorizontal,
+  StickyNote,
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { DockAnchor, EraserMode, SelectionState, ToolKind } from '../types/notebook';
+import { DockAnchor, EraserMode, SelectionState, ShapeKind, ToolKind } from '../types/notebook';
 import { PenPreset } from '../utils/penPresets';
 
-export type DockPopoverKind = 'ink' | 'eraser' | null;
+export type DockPopoverKind = 'ink' | 'eraser' | 'shape' | null;
+
+const SHAPE_PRESET_OPTIONS: { kind: ShapeKind; label: string }[] = [
+  { kind: 'line', label: 'Line' },
+  { kind: 'arrow', label: 'Arrow' },
+  { kind: 'rectangle', label: 'Box' },
+  { kind: 'circle', label: 'Circle' },
+  { kind: 'triangle', label: 'Triangle' },
+  { kind: 'diamond', label: 'Diamond' },
+  { kind: 'star', label: 'Star' },
+  { kind: 'axes', label: 'Axes' },
+];
 
 interface FloatingToolDockProps {
   anchor: DockAnchor;
@@ -30,6 +44,8 @@ interface FloatingToolDockProps {
   onChangeOpenPopover: (popover: DockPopoverKind) => void;
   activeTool: ToolKind;
   onSelectTool: (tool: ToolKind) => void;
+  activeShapeKind: ShapeKind;
+  onChangeShapeKind: (kind: ShapeKind) => void;
   penColor: string;
   onChangeColor: (color: string) => void;
   penWidthMm: number;
@@ -44,6 +60,11 @@ interface FloatingToolDockProps {
   onChangeEraserSizePx: (sz: number) => void;
   eraserHighlighterOnly: boolean;
   onToggleEraserHighlighterOnly: () => void;
+  rulerActive: boolean;
+  onToggleRuler: () => void;
+  zoomBoxActive: boolean;
+  onToggleZoomBox: () => void;
+  onAddStickyNote: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -162,6 +183,8 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   onChangeOpenPopover,
   activeTool,
   onSelectTool,
+  activeShapeKind,
+  onChangeShapeKind,
   penColor,
   onChangeColor,
   penWidthMm,
@@ -176,6 +199,11 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   onChangeEraserSizePx,
   eraserHighlighterOnly,
   onToggleEraserHighlighterOnly,
+  rulerActive,
+  onToggleRuler,
+  zoomBoxActive,
+  onToggleZoomBox,
+  onAddStickyNote,
   canUndo,
   canRedo,
   onUndo,
@@ -243,6 +271,15 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
       }
       return;
     }
+    if (tool === 'shape') {
+      if (activeTool === 'shape') {
+        onChangeOpenPopover(openPopover === 'shape' ? null : 'shape');
+      } else {
+        onSelectTool('shape');
+        onChangeOpenPopover('shape');
+      }
+      return;
+    }
     onSelectTool(tool);
     onChangeOpenPopover(null);
   };
@@ -256,17 +293,17 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
 
   const wrapperPositionClass =
     anchor === 'top'
-      ? 'top-1.5 left-1/2 -translate-x-1/2 flex-col items-center'
+      ? 'order-first relative z-30 shrink-0 mx-auto pt-1 pb-0 flex-col items-center'
       : anchor === 'left'
-        ? 'left-2 top-1/2 -translate-y-1/2 flex-row items-center'
-        : 'bottom-2 left-1/2 -translate-x-1/2 flex-col-reverse items-center';
+        ? 'absolute z-30 left-1.5 top-1/2 -translate-y-1/2 flex-row items-center'
+        : 'absolute z-30 bottom-1.5 left-1/2 -translate-x-1/2 flex-col-reverse items-center';
 
   const popoverPlacementClass =
     anchor === 'top'
-      ? 'mt-2'
+      ? 'absolute top-full left-1/2 -translate-x-1/2 mt-1 z-40'
       : anchor === 'left'
-        ? 'ml-2.5'
-        : 'mb-2';
+        ? 'ml-2'
+        : 'mb-1.5';
 
   const effectiveInkOpacity =
     activeTool === 'highlighter' ? Math.min(penOpacity, 0.45) : penOpacity;
@@ -279,7 +316,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
     <div
       data-testid="floating-tool-dock-container"
       data-dock-anchor={anchor}
-      className={`absolute z-30 flex pointer-events-none max-w-[calc(100%-16px)] ${wrapperPositionClass}`}
+      className={`flex pointer-events-none max-w-[calc(100%-16px)] ${wrapperPositionClass}`}
     >
       {/* Main Floating Studio Dock */}
       <div
@@ -449,6 +486,23 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
                 }`}
               />
             )}
+          </button>
+
+          {/* Shapes Tool */}
+          <button
+            type="button"
+            data-testid="dock-tool-shape"
+            aria-label="Shapes Tool (S)"
+            aria-pressed={activeTool === 'shape'}
+            title="Shapes Tool (S) · Drag line, box, circle, star, or axes"
+            onClick={() => handleToolTap('shape')}
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
+              activeTool === 'shape'
+                ? 'bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] shadow-sm'
+                : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
+            }`}
+          >
+            <Shapes className="w-4 h-4" />
           </button>
 
           {/* Lasso */}
@@ -636,10 +690,53 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           } bg-zinc-900/15 dark:bg-white/[0.14] shrink-0`}
         />
 
-        {/* Media Insert & Dock Anchor Toggle */}
+        {/* Tablet Assistants (Sticky Note, Ruler, Zoom Box) + Media Insert & Anchor */}
         <div
           className={`flex ${isVertical ? 'flex-col' : 'flex-row'} items-center gap-1 shrink-0`}
         >
+          <button
+            type="button"
+            data-testid="toolbar-add-sticky"
+            aria-label="Add Sticky Note"
+            title="Add Sticky Note onto Page"
+            onClick={onAddStickyNote}
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-amber-600 dark:text-amber-300 hover:bg-amber-500/15 transition-colors"
+          >
+            <StickyNote className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="toolbar-toggle-ruler"
+            aria-label="Toggle Ruler (R)"
+            aria-pressed={rulerActive}
+            title="Toggle Straightedge Ruler (R)"
+            onClick={onToggleRuler}
+            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+              rulerActive
+                ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] ring-1 ring-[var(--studio-accent-ring)]'
+                : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
+            }`}
+          >
+            <Ruler className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="toolbar-toggle-zoombox"
+            aria-label="Toggle Handwriting Zoom Box (M)"
+            aria-pressed={zoomBoxActive}
+            title="Toggle Handwriting Zoom Box (M)"
+            onClick={onToggleZoomBox}
+            className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+              zoomBoxActive
+                ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] ring-1 ring-[var(--studio-accent-ring)]'
+                : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
+            }`}
+          >
+            <ScanSearch className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             data-testid="toolbar-insert-image"
@@ -713,6 +810,64 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           </button>
         </div>
       </div>
+
+      {/* Anchored Popover: Rich Shapes Picker */}
+      {openPopover === 'shape' && activeTool === 'shape' && (
+        <div
+          role="dialog"
+          aria-label="Choose shape preset"
+          data-testid="dock-shape-popover"
+          className={`pointer-events-auto ${popoverPlacementClass} ${
+            isVertical ? 'w-[min(290px,calc(100vw-88px))]' : 'w-[290px] max-w-[calc(100vw-24px)]'
+          } rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-2xl p-4 space-y-3`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-display text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+              Shape Presets
+            </span>
+            <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+              Drag on canvas
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {SHAPE_PRESET_OPTIONS.map((item) => {
+              const selected = activeShapeKind === item.kind;
+              return (
+                <button
+                  key={item.kind}
+                  type="button"
+                  data-testid={`shape-preset-${item.kind}`}
+                  onClick={() => onChangeShapeKind(item.kind)}
+                  className={`py-2 px-1.5 rounded-xl text-[11px] font-medium border transition-colors ${
+                    selected
+                      ? 'bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] border-transparent shadow-sm'
+                      : 'bg-[var(--studio-elevated)] border-[var(--studio-border)] text-zinc-700 dark:text-zinc-300 hover:opacity-90'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="pt-2 border-t border-[var(--studio-border)] grid grid-cols-6 gap-2 items-center">
+            {STUDIO_SWATCHES.slice(0, 6).map((c) => {
+              const selected = penColor.toLowerCase() === c.hex.toLowerCase();
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  aria-label={`Shape color ${c.name}`}
+                  onClick={() => onChangeColor(c.hex)}
+                  style={{ backgroundColor: c.hex }}
+                  className={`w-6 h-6 mx-auto rounded-full border ${
+                    selected ? 'ring-2 ring-[var(--studio-accent)] scale-110' : 'border-zinc-400/50'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Anchored Popover: Ink Nib, Live Stroke Preview & Color Studio */}
       {openPopover === 'ink' && isInkTool && (

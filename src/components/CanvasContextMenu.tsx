@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   ClipboardCopy,
   ClipboardPaste,
   Copy,
@@ -10,6 +11,7 @@ import {
   Maximize2,
   MousePointer,
   Scissors,
+  StickyNote,
   Trash2,
   Type,
   X,
@@ -37,6 +39,9 @@ interface CanvasContextMenuProps {
   onPasteSelectionAtCursor: () => void;
   onOpenQuickPaste: () => void;
   onAddTextBox: () => void;
+  onAddStickyNote: () => void;
+  onToggleBookmark: () => void;
+  isPageBookmarked: boolean;
   onTriggerInsertImage: () => void;
   onTriggerImportPdf: () => void;
   onEditText: (textId: string) => void;
@@ -66,6 +71,9 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onPasteSelectionAtCursor,
   onOpenQuickPaste,
   onAddTextBox,
+  onAddStickyNote,
+  onToggleBookmark,
+  isPageBookmarked,
   onTriggerInsertImage,
   onTriggerImportPdf,
   onEditText,
@@ -199,6 +207,38 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
         <span className="flex items-center gap-2">
           <Edit3 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
           <span>Add Text Box</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="ctx-add-sticky"
+        onClick={() => {
+          onAddStickyNote();
+          onClose();
+        }}
+        className={itemClass}
+      >
+        <span className="flex items-center gap-2">
+          <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+          <span>Add Sticky Note</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="ctx-toggle-bookmark"
+        onClick={() => {
+          onToggleBookmark();
+          onClose();
+        }}
+        className={itemClass}
+      >
+        <span className="flex items-center gap-2">
+          <Bookmark className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
+          <span>{isPageBookmarked ? 'Remove Bookmark' : 'Bookmark Page'}</span>
         </span>
       </button>
 

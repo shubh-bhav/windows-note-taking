@@ -276,6 +276,7 @@
   #root {
     height: 100%;
     overflow: hidden;
+    overscroll-behavior: none;
     font-family: var(--font-sans);
   }
 
@@ -298,6 +299,10 @@
 }
 
 /* Custom subtle scrollbars for page sidebar and workspace */
+.vellum-scroll {
+  overscroll-behavior: none;
+}
+
 .vellum-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

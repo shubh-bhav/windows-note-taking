@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
   Check,
   FileDown,
   FileText,
@@ -10,18 +11,14 @@ import {
   FolderCog,
   FolderOpen,
   FolderPlus,
-  Grid3x3,
   LayoutGrid,
   LayoutList,
-  LayoutTemplate,
   MoreVertical,
   Palette,
   Pencil,
   Plus,
   RotateCcw,
-  Rows3,
   Search,
-  Square,
   Star,
   Trash2,
   Upload,
@@ -39,25 +36,23 @@ import {
   BookshelfFilter,
   BookshelfSort,
   FOLDER_COLOR_SWATCHES,
-  NOTEBOOK_COVERS,
+  TRASH_RETENTION_DAYS,
   chunkNotebooksIntoShelves,
   computeFolderCounts,
   filterAndSortNotebooks,
+  getCoverPresetById,
   getShelfColumnsForWidth,
+  getTrashDaysRemaining,
   notebookHasPdfPages,
   resolveNotebookCover,
 } from '../utils/bookshelf';
-import {
-  PAGE_SIZE_PRESETS,
-  PageOrientation,
-  PageSizeId,
-  formatPageSizeSummary,
-  getDimensionsForPreset,
-  getPresetById,
-} from '../utils/pageSizes';
+import { collectAllBookmarkedPages } from '../utils/studioLogic';
+import { PageOrientation, PageSizeId, getDimensionsForPreset } from '../utils/pageSizes';
 import { StorageLocationStatus, openDocumentWithFolderPreference } from '../utils/storage';
+import { CoverPickerModal } from './CoverPickerModal';
 import { LekhanLogo, LekhanWordmark } from './LekhanLogo';
 import { NotebookCoverArt } from './NotebookCoverArt';
+import { NotebookCreatorModal } from './NotebookCreatorModal';
 import { StudioSelect, StudioSelectOption } from './StudioSelect';
 import { StudioThemePicker } from './StudioThemePicker';
 
@@ -69,6 +64,7 @@ interface BookshelfLibraryModalProps {
   activeNotebook: Notebook;
   folders: NotebookFolder[];
   onSelectNotebook: (id: string) => void;
+  onSelectNotebookPage?: (notebookId: string, pageId: string) => void;
   onCreateNotebook: (
     title: string,
     template: PageTemplate,
@@ -85,6 +81,10 @@ interface BookshelfLibraryModalProps {
     patch: { folderId?: string | null; coverId?: NotebookCoverId }
   ) => void;
   onDeleteNotebook: (id: string) => void;
+  onRestoreNotebook: (id: string) => void;
+  onPermanentDeleteNotebook: (id: string) => void;
+  onEmptyTrash: () => void;
+  onOpenGlobalSearch?: () => void;
   onCreateFolder: (name: string, color: string) => NotebookFolder;
   onRenameFolder: (id: string, name: string) => void;
   onDeleteFolder: (id: string) => void;
@@ -104,38 +104,11 @@ interface BookshelfLibraryModalProps {
   onChangeStudioTheme: (theme: StudioThemeId) => void;
 }
 
-const TEMPLATE_OPTIONS: Array<StudioSelectOption<PageTemplate>> = [
-  { value: 'dotted', label: 'Dotted Grid', icon: <Grid3x3 className="w-3.5 h-3.5" /> },
-  { value: 'ruled', label: 'Ruled Lines', icon: <Rows3 className="w-3.5 h-3.5" /> },
-  { value: 'grid', label: 'Square Grid', icon: <Grid3x3 className="w-3.5 h-3.5" /> },
-  { value: 'cornell', label: 'Cornell Notes', icon: <LayoutTemplate className="w-3.5 h-3.5" /> },
-  { value: 'blank', label: 'Blank Page', icon: <Square className="w-3.5 h-3.5" /> },
-];
-
 const SORT_OPTIONS: Array<StudioSelectOption<BookshelfSort>> = [
   { value: 'updated', label: 'Recently Edited' },
   { value: 'title', label: 'Title A–Z' },
   { value: 'pages', label: 'Most Pages' },
 ];
-
-const PageAspectGlyph: React.FC<{ ratio: number }> = ({ ratio }) => {
-  const w = ratio >= 1 ? 13 : Math.max(7, Math.round(13 * ratio));
-  const h = ratio >= 1 ? Math.max(7, Math.round(13 / ratio)) : 13;
-  return (
-    <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" aria-hidden="true">
-      <rect
-        x={(16 - w) / 2}
-        y={(16 - h) / 2}
-        width={w}
-        height={h}
-        rx="1.3"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.35"
-      />
-    </svg>
-  );
-};
 
 export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
   isOpen,
@@ -145,11 +118,16 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
   activeNotebook,
   folders,
   onSelectNotebook,
+  onSelectNotebookPage,
   onCreateNotebook,
   onRenameNotebookById,
   onToggleStarNotebook,
   onUpdateNotebookMeta,
   onDeleteNotebook,
+  onRestoreNotebook,
+  onPermanentDeleteNotebook,
+  onEmptyTrash,
+  onOpenGlobalSearch,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
@@ -234,49 +212,16 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
     return map;
   }, [folders]);
 
-  const themeOptions = useMemo<Array<StudioSelectOption<PageTheme>>>(
-    () => [
-      { value: 'pitch-black', label: 'Pitch Black', swatch: '#07090d' },
-      { value: 'dark-slate', label: 'Dark Slate', swatch: '#131926' },
-      { value: 'warm-paper', label: 'Warm Paper', swatch: '#fbf6ec' },
-      { value: 'pure-white', label: 'Pure White', swatch: '#ffffff' },
-      {
-        value: 'custom',
-        label: 'Custom Color...',
-        swatch:
-          newTheme === 'custom'
-            ? newCustomColor
-            : 'conic-gradient(from 90deg, #38bdf8, #a855f7, #f43f5e, #f59e0b, #10b981, #38bdf8)',
-      },
-    ],
-    [newTheme, newCustomColor]
-  );
-
-  const pageSizeOptions = useMemo<Array<StudioSelectOption<PageSizeId>>>(
-    () =>
-      PAGE_SIZE_PRESETS.map((preset) => {
-        const dims = getDimensionsForPreset(preset.id);
-        return {
-          value: preset.id,
-          label: preset.label,
-          hint: preset.dimensionHint,
-          icon: <PageAspectGlyph ratio={dims.width / dims.height} />,
-        };
-      }),
-    []
-  );
-
-  const folderSelectOptions = useMemo<Array<StudioSelectOption<string>>>(
-    () => [
-      { value: '', label: 'Unfiled (All Notes)' },
-      ...folders.map((f) => ({
-        value: f.id,
-        label: f.name,
-        swatch: f.color,
-      })),
-    ],
-    [folders]
-  );
+  const bookmarkedPages = useMemo(() => {
+    const all = collectAllBookmarkedPages(notebooks);
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter(
+      (item) =>
+        item.notebookTitle.toLowerCase().includes(q) ||
+        item.pageLabel.toLowerCase().includes(q)
+    );
+  }, [notebooks, searchQuery]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -315,10 +260,7 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
 
   if (!isOpen) return null;
 
-  const selectedPreset = getPresetById(newPageSizeId);
   const resolvedDims = getDimensionsForPreset(newPageSizeId, newOrientation);
-  const activeCoverPreset =
-    NOTEBOOK_COVERS.find((c) => c.id === newCoverId) ?? NOTEBOOK_COVERS[0];
   const coverPickerNotebook = coverPickerNotebookId
     ? notebooks.find((n) => n.id === coverPickerNotebookId) ?? null
     : null;
@@ -328,9 +270,13 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
       ? 'All Notebooks'
       : filter === 'starred'
         ? 'Starred Notebooks'
-        : filter === 'pdf'
-          ? 'PDF Notebooks'
-          : folderMap.get(filter.folderId)?.name ?? 'Folder';
+        : filter === 'bookmarks'
+          ? 'Bookmarks'
+          : filter === 'pdf'
+            ? 'PDF Notebooks'
+            : filter === 'trash'
+              ? 'Trash'
+              : folderMap.get(filter.folderId)?.name ?? 'Folder';
 
   const handleOpenCreator = () => {
     setNewFolderId(typeof filter === 'object' ? filter.folderId : '');
@@ -429,7 +375,7 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                 <LekhanWordmark className="text-[22px] font-bold text-zinc-900 dark:text-zinc-50" />
               </h2>
               <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
-                {notebooks.length} {notebooks.length === 1 ? 'notebook' : 'notebooks'}
+                {folderCounts.all} {folderCounts.all === 1 ? 'notebook' : 'notebooks'}
               </p>
             </div>
           </div>
@@ -486,6 +432,25 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
 
               <button
                 type="button"
+                data-testid="bookshelf-filter-bookmarks"
+                onClick={() => setFilter('bookmarks')}
+                className={`w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center justify-between text-xs font-medium transition-colors ${
+                  filter === 'bookmarks'
+                    ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] font-semibold'
+                    : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.05]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Bookmark className="w-4 h-4 text-sky-500 shrink-0" />
+                  <span>Bookmarks</span>
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                  {folderCounts.bookmarks}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 data-testid="bookshelf-filter-pdf"
                 onClick={() => setFilter('pdf')}
                 className={`w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center justify-between text-xs font-medium transition-colors ${
@@ -500,6 +465,25 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                 </span>
                 <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
                   {folderCounts.pdf}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="bookshelf-filter-trash"
+                onClick={() => setFilter('trash')}
+                className={`w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center justify-between text-xs font-medium transition-colors ${
+                  filter === 'trash'
+                    ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400 font-semibold'
+                    : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.05]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Trash2 className="w-4 h-4 text-rose-500 shrink-0" />
+                  <span>Trash</span>
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                  {folderCounts.trash}
                 </span>
               </button>
             </nav>
@@ -821,7 +805,7 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                     type="button"
                     data-testid="drawer-export-note"
                     onClick={() => onExportNoteBackup()}
-                    className="min-h-[36px] flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-white dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] hover:bg-zinc-100 dark:hover:bg-white/[0.1] text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors"
+                    className="min-h-[36px] flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-white dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] hover:bg-zinc-100 dark:hover:bg-white/[0.1] text-[11px] font-medium whitespace-nowrap text-zinc-800 dark:text-zinc-100 transition-colors"
                   >
                     <FileDown className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                     <span>Export .note</span>
@@ -837,7 +821,7 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                         if (res.status === 'picked') void runImportBackupFile(res.file);
                       });
                     }}
-                    className="min-h-[36px] flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-white dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] hover:bg-zinc-100 dark:hover:bg-white/[0.1] text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors"
+                    className="min-h-[36px] flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-white dark:bg-white/[0.05] border border-zinc-200 dark:border-white/[0.08] hover:bg-zinc-100 dark:hover:bg-white/[0.1] text-[11px] font-medium whitespace-nowrap text-zinc-800 dark:text-zinc-100 transition-colors"
                   >
                     <Upload className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                     <span>Import .note</span>
@@ -887,6 +871,22 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {onOpenGlobalSearch && (
+                <button
+                  type="button"
+                  data-testid="bookshelf-global-search-btn"
+                  title="Global Search (Ctrl+K)"
+                  onClick={onOpenGlobalSearch}
+                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--studio-elevated)] hover:opacity-90 border border-[var(--studio-border)] text-xs font-medium text-zinc-700 dark:text-zinc-200 hidden lg:inline-flex items-center gap-2 whitespace-nowrap transition-colors"
+                >
+                  <Search className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
+                  <span>Find Notes</span>
+                  <span className="font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+                    Ctrl+K
+                  </span>
+                </button>
+              )}
+
               <div className="w-40">
                 <StudioSelect
                   ariaLabel="Sort notebooks"
@@ -976,81 +976,99 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                   {activeFilterHeading}
                 </h1>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                  {visibleNotebooks.length}{' '}
-                  {visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'} shown · Active:{' '}
-                  {activeNotebook.title}
+                  {filter === 'bookmarks'
+                    ? `${bookmarkedPages.length} bookmarked ${bookmarkedPages.length === 1 ? 'page' : 'pages'} across ${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'}`
+                    : filter === 'trash'
+                      ? `${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'} in Trash · Auto-purged after ${TRASH_RETENTION_DAYS} days`
+                      : `${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'} shown · Active: ${activeNotebook.title}`}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--studio-card)] border border-[var(--studio-border)]">
-                  <button
-                    type="button"
-                    onClick={() => setPdfImportTarget('new')}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-                      pdfImportTarget === 'new'
-                        ? 'bg-zinc-900 dark:bg-white/[0.15] text-white'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    New Note
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPdfImportTarget('append')}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
-                      pdfImportTarget === 'append'
-                        ? 'bg-zinc-900 dark:bg-white/[0.15] text-white'
-                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
-                    }`}
-                  >
-                    Append
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="drawer-import-pdf"
-                    onClick={() => {
-                      void openDocumentWithFolderPreference(
-                        'pdf',
-                        () => pdfInputRef.current?.click()
-                      ).then((res) => {
-                        if (res.status === 'picked') void runImportPdfFile(res.file);
-                      });
-                    }}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--studio-accent-soft)] hover:opacity-90 text-[var(--studio-accent-text)] text-xs font-semibold transition-colors whitespace-nowrap"
-                  >
-                    <FileUp className="w-3.5 h-3.5" />
-                    <span>Import PDF</span>
-                  </button>
-                  <input
-                    ref={pdfInputRef}
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    className="hidden"
-                    onChange={handlePdfChange}
-                  />
+              {filter === 'trash' ? (
+                <div className="flex items-center gap-2">
+                  {folderCounts.trash > 0 && (
+                    <button
+                      type="button"
+                      data-testid="bookshelf-empty-trash-btn"
+                      onClick={onEmptyTrash}
+                      className="min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-semibold transition-colors whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Empty Trash</span>
+                    </button>
+                  )}
                 </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--studio-card)] border border-[var(--studio-border)]">
+                    <button
+                      type="button"
+                      onClick={() => setPdfImportTarget('new')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        pdfImportTarget === 'new'
+                          ? 'bg-zinc-900 dark:bg-white/[0.15] text-white'
+                          : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      New Note
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPdfImportTarget('append')}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        pdfImportTarget === 'append'
+                          ? 'bg-zinc-900 dark:bg-white/[0.15] text-white'
+                          : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      Append
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="drawer-import-pdf"
+                      onClick={() => {
+                        void openDocumentWithFolderPreference(
+                          'pdf',
+                          () => pdfInputRef.current?.click()
+                        ).then((res) => {
+                          if (res.status === 'picked') void runImportPdfFile(res.file);
+                        });
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--studio-accent-soft)] hover:opacity-90 text-[var(--studio-accent-text)] text-xs font-semibold transition-colors whitespace-nowrap"
+                    >
+                      <FileUp className="w-3.5 h-3.5" />
+                      <span>Import PDF</span>
+                    </button>
+                    <input
+                      ref={pdfInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      className="hidden"
+                      onChange={handlePdfChange}
+                    />
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => setExportPanelOpen((o) => !o)}
-                  aria-expanded={exportPanelOpen}
-                  className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--studio-card)] border border-[var(--studio-border)] hover:opacity-90 text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors whitespace-nowrap"
-                >
-                  <FileDown className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
-                  <span>Selective PDF Export</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportPanelOpen((o) => !o)}
+                    aria-expanded={exportPanelOpen}
+                    className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--studio-card)] border border-[var(--studio-border)] hover:opacity-90 text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors whitespace-nowrap"
+                  >
+                    <FileDown className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
+                    <span>Selective PDF Export</span>
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="bookshelf-new-notebook-btn"
-                  onClick={handleOpenCreator}
-                  className="min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>New Notebook</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    data-testid="bookshelf-new-notebook-btn"
+                    onClick={handleOpenCreator}
+                    className="min-h-[40px] flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold shadow-sm transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>New Notebook</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Selective Page Export Panel */}
@@ -1120,235 +1138,162 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
             )}
 
             {/* Notebook Studio Creator (Cover + Folder + Paper + Size) */}
-            {creatorOpen && (
+            {creatorOpen && filter !== 'trash' && (
+              <NotebookCreatorModal
+                title={newTitle}
+                onChangeTitle={setNewTitle}
+                template={newTemplate}
+                onChangeTemplate={setNewTemplate}
+                theme={newTheme}
+                onChangeTheme={setNewTheme}
+                customColor={newCustomColor}
+                onChangeCustomColor={setNewCustomColor}
+                pageSizeId={newPageSizeId}
+                onChangePageSizeId={setNewPageSizeId}
+                orientation={newOrientation}
+                onChangeOrientation={setNewOrientation}
+                coverId={newCoverId}
+                onChangeCoverId={setNewCoverId}
+                folderId={newFolderId}
+                onChangeFolderId={setNewFolderId}
+                folders={folders}
+                onSubmit={handleCreate}
+                onCancel={() => setCreatorOpen(false)}
+              />
+            )}
+
+            {/* Bookmarked Pages Quick-Jump Grid */}
+            {filter === 'bookmarks' && bookmarkedPages.length > 0 && (
               <section
-                data-testid="bookshelf-creator-panel"
-                className="p-5 rounded-2xl bg-[var(--studio-card)] border border-[var(--studio-accent-ring)] shadow-sm space-y-4"
+                data-testid="bookshelf-bookmarks-grid"
+                className="space-y-3"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    Create New Notebook
-                  </h3>
-                  <button
-                    type="button"
-                    aria-label="Cancel notebook creation"
-                    onClick={() => setCreatorOpen(false)}
-                    className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06]"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <form onSubmit={handleCreate} className="grid grid-cols-1 lg:grid-cols-[170px_1fr] gap-5 items-start">
-                  <div className="mx-auto w-[140px] lg:w-full">
-                    <NotebookCoverArt
-                      title={newTitle.trim() || 'Untitled Notebook'}
-                      cover={activeCoverPreset}
-                      pageTheme={newTheme}
-                      customBgColor={newCustomColor}
-                      template={newTemplate}
-                      pageCount={1}
-                    />
-                  </div>
-
-                  <div className="space-y-3.5 min-w-0">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <input
-                        type="text"
-                        autoFocus
-                        data-testid="bookshelf-new-title-input"
-                        aria-label="New notebook title"
-                        placeholder="Notebook title (e.g. Organic Chemistry)"
-                        value={newTitle}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                        className="w-full min-h-[40px] px-3.5 py-2 rounded-xl text-sm bg-zinc-100/90 dark:bg-[#1b2130] border border-zinc-200 dark:border-white/[0.09] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-sky-500"
-                      />
-                      <StudioSelect
-                        ariaLabel="Assign folder"
-                        testId="bookshelf-new-folder-select"
-                        value={newFolderId}
-                        options={folderSelectOptions}
-                        onChange={setNewFolderId}
-                      />
-                    </div>
-
-                    {/* Cover Swatches */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                          Hardcover Style · {activeCoverPreset.label}
-                        </span>
-                        <span className="text-[10px] uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
-                          {activeCoverPreset.category}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-                        {NOTEBOOK_COVERS.map((cov) => {
-                          const selected = cov.id === newCoverId;
-                          return (
-                            <button
-                              key={cov.id}
-                              type="button"
-                              data-testid={`cover-option-${cov.id}`}
-                              aria-label={`Cover style ${cov.label}`}
-                              aria-pressed={selected}
-                              title={cov.label}
-                              onClick={() => setNewCoverId(cov.id)}
-                              className={`relative rounded-lg p-1 transition-all ${
-                                selected
-                                  ? 'ring-2 ring-[var(--studio-accent)] bg-[var(--studio-accent-soft)] scale-105'
-                                  : 'hover:scale-105 opacity-90 hover:opacity-100'
-                              }`}
-                            >
-                              <div className="w-full">
-                                <NotebookCoverArt
-                                  title=""
-                                  cover={cov}
-                                  pageTheme={newTheme}
-                                  customBgColor={newCustomColor}
-                                  template={newTemplate}
-                                  compact
-                                />
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <StudioSelect
-                        ariaLabel="Default template"
-                        label="Template"
-                        testId="library-template-select"
-                        value={newTemplate}
-                        options={TEMPLATE_OPTIONS}
-                        onChange={setNewTemplate}
-                      />
-                      <StudioSelect
-                        ariaLabel="Default paper theme"
-                        label="Paper"
-                        testId="library-theme-select"
-                        value={newTheme}
-                        options={themeOptions}
-                        onChange={setNewTheme}
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                          Page Size
-                        </span>
-                        <span
-                          data-testid="library-size-readout"
-                          className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500"
-                        >
-                          {formatPageSizeSummary(resolvedDims.width, resolvedDims.height)}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                        <div className="flex-1 min-w-[180px]">
-                          <StudioSelect
-                            ariaLabel="Default page size"
-                            testId="library-size-select"
-                            value={newPageSizeId}
-                            options={pageSizeOptions}
-                            onChange={(id) => {
-                              setNewPageSizeId(id);
-                              setNewOrientation(getPresetById(id).defaultOrientation);
-                            }}
-                          />
-                        </div>
-                        <div
-                          role="group"
-                          aria-label="New notebook page orientation"
-                          className="flex items-center gap-0.5 p-0.5 rounded-xl bg-zinc-100/90 dark:bg-[#1b2130] border border-zinc-200 dark:border-white/[0.09] shrink-0"
-                        >
-                          <button
-                            type="button"
-                            data-testid="library-orientation-portrait"
-                            aria-label="Portrait orientation"
-                            aria-pressed={!selectedPreset.isSquare && newOrientation === 'portrait'}
-                            disabled={selectedPreset.isSquare}
-                            onClick={() => setNewOrientation('portrait')}
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors disabled:opacity-35 ${
-                              !selectedPreset.isSquare && newOrientation === 'portrait'
-                                ? 'bg-white dark:bg-white/[0.12] text-zinc-900 dark:text-white shadow-sm'
-                                : 'text-zinc-500 dark:text-zinc-400'
-                            }`}
-                          >
-                            Portrait
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="library-orientation-landscape"
-                            aria-label="Landscape orientation"
-                            aria-pressed={!selectedPreset.isSquare && newOrientation === 'landscape'}
-                            disabled={selectedPreset.isSquare}
-                            onClick={() => setNewOrientation('landscape')}
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors disabled:opacity-35 ${
-                              !selectedPreset.isSquare && newOrientation === 'landscape'
-                                ? 'bg-white dark:bg-white/[0.12] text-zinc-900 dark:text-white shadow-sm'
-                                : 'text-zinc-500 dark:text-zinc-400'
-                            }`}
-                          >
-                            Landscape
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {newTheme === 'custom' && (
-                      <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-100/90 dark:bg-[#1b2130] border border-zinc-200 dark:border-white/[0.09] cursor-pointer">
-                        <span className="text-xs font-medium text-zinc-700 dark:text-zinc-200">
-                          Custom page color
-                        </span>
-                        <span className="flex items-center gap-2">
-                          <span className="text-xs font-mono tabular-nums text-zinc-500">
-                            {newCustomColor}
-                          </span>
-                          <input
-                            type="color"
-                            aria-label="New notebook custom page color"
-                            value={newCustomColor}
-                            onChange={(e) => setNewCustomColor(e.target.value)}
-                            className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer"
-                          />
-                        </span>
-                      </label>
-                    )}
-
-                    <div className="flex items-center justify-end gap-2 pt-1">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Bookmarked Pages
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {bookmarkedPages.map((bm) => {
+                    const cov = getCoverPresetById(bm.coverId) ?? resolveNotebookCover({ id: bm.notebookId, defaultTheme: 'pitch-black' });
+                    return (
                       <button
+                        key={`${bm.notebookId}-${bm.pageId}`}
                         type="button"
-                        onClick={() => setCreatorOpen(false)}
-                        className="px-4 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/[0.06]"
+                        data-testid={`bookmark-jump-${bm.notebookId}-${bm.pageId}`}
+                        onClick={() => {
+                          if (onSelectNotebookPage) {
+                            onSelectNotebookPage(bm.notebookId, bm.pageId);
+                          } else {
+                            onSelectNotebook(bm.notebookId);
+                          }
+                          onClose();
+                        }}
+                        className="flex items-center gap-3 p-3 rounded-xl bg-[var(--studio-card)] border border-[var(--studio-border)] hover:border-[var(--studio-accent)] text-left transition-colors group"
                       >
-                        Cancel
+                        <span
+                          aria-hidden="true"
+                          style={{ background: cov.surface }}
+                          className="w-3 h-9 rounded-[3px] border border-black/20 dark:border-white/15 shrink-0"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate group-hover:text-[var(--studio-accent-text)] transition-colors">
+                            {bm.pageLabel}
+                          </div>
+                          <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate tabular-nums">
+                            {bm.notebookTitle} · Page {bm.pageNumber}
+                          </div>
+                        </div>
+                        <Bookmark className="w-4 h-4 text-[var(--studio-accent-text)] shrink-0" fill="currentColor" />
                       </button>
-                      <button
-                        type="submit"
-                        data-testid="bookshelf-create-submit-btn"
-                        className="min-h-[40px] flex items-center gap-2 px-5 py-2 rounded-xl bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold shadow-sm transition-colors"
-                      >
-                        <Plus className="w-4 h-4" />
-                        <span>Create &amp; Open</span>
-                      </button>
-                    </div>
-                  </div>
-                </form>
+                    );
+                  })}
+                </div>
               </section>
             )}
 
-            {/* Empty State */}
-            {visibleNotebooks.length === 0 ? (
+            {/* Trash View (30-Day Soft-Delete Recovery) */}
+            {filter === 'trash' ? (
+              visibleNotebooks.length === 0 ? (
+                <div
+                  data-testid="bookshelf-trash-empty"
+                  className="py-16 px-4 text-center rounded-2xl border border-dashed border-[var(--studio-border)] bg-[var(--studio-card)]/60 space-y-2"
+                >
+                  <Trash2 className="w-6 h-6 mx-auto text-zinc-400" />
+                  <p className="font-display text-sm font-semibold text-zinc-800 dark:text-zinc-200">
+                    Trash is empty
+                  </p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Notebooks moved to Trash remain recoverable here for {TRASH_RETENTION_DAYS} days.
+                  </p>
+                </div>
+              ) : (
+                <div data-testid="bookshelf-trash-list" className="space-y-2.5 pb-6">
+                  {visibleNotebooks.map((nb) => {
+                    const cover = resolveNotebookCover(nb);
+                    const daysLeft = getTrashDaysRemaining(nb.trashedAt ?? Date.now());
+                    return (
+                      <div
+                        key={nb.id}
+                        data-testid={`trash-item-${nb.id}`}
+                        className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-[var(--studio-card)] border border-[var(--studio-border)]"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                          <div className="w-10 shrink-0 opacity-75">
+                            <NotebookCoverArt
+                              title=""
+                              cover={cover}
+                              pageTheme={nb.defaultTheme}
+                              customBgColor={nb.defaultCustomBgColor}
+                              template={nb.defaultTemplate}
+                              compact
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                              {nb.title}
+                            </div>
+                            <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5 truncate">
+                              {nb.pages.length} {nb.pages.length === 1 ? 'page' : 'pages'} ·{' '}
+                              {daysLeft === 0
+                                ? 'Expires today'
+                                : `Deletes permanently in ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'}`}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            data-testid={`bookshelf-restore-${nb.id}`}
+                            onClick={() => onRestoreNotebook(nb.id)}
+                            className="min-h-[36px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--studio-accent-soft)] hover:opacity-90 text-[var(--studio-accent-text)] text-xs font-semibold transition-colors whitespace-nowrap"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Restore</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`bookshelf-delete-forever-${nb.id}`}
+                            onClick={() => onPermanentDeleteNotebook(nb.id)}
+                            className="min-h-[36px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-medium transition-colors whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete Forever</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : visibleNotebooks.length === 0 ? (
               <div className="py-16 px-4 text-center rounded-2xl border border-dashed border-[var(--studio-border)] bg-[var(--studio-card)]/60 space-y-3">
                 <p className="font-display text-sm font-semibold text-zinc-800 dark:text-zinc-200">
-                  No matching notebooks here
+                  {filter === 'bookmarks' ? 'No bookmarked pages yet' : 'No matching notebooks here'}
                 </p>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Try clearing your search or create a fresh notebook in this collection.
+                  {filter === 'bookmarks'
+                    ? 'Tap the bookmark icon above any studio page to pin quick references here.'
+                    : 'Try clearing your search or create a fresh notebook in this collection.'}
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-1">
                   {(searchQuery || filter !== 'all') && (
@@ -1674,7 +1619,8 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
 
                                   <button
                                     type="button"
-                                    disabled={notebooks.length <= 1}
+                                    data-testid={`bookshelf-trash-${nb.id}`}
+                                    disabled={folderCounts.all <= 1}
                                     onClick={() => {
                                       setOpenMenuNotebookId(null);
                                       onDeleteNotebook(nb.id);
@@ -1682,7 +1628,7 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                                     className="w-full px-3 py-1.5 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 disabled:opacity-35 flex items-center gap-2"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
-                                    <span>Delete</span>
+                                    <span>Move to Trash</span>
                                   </button>
                                 </div>
                               )}
@@ -1777,8 +1723,8 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                         </button>
                         <button
                           type="button"
-                          aria-label={`Delete notebook ${nb.title}`}
-                          disabled={notebooks.length <= 1}
+                          aria-label={`Move notebook ${nb.title} to trash`}
+                          disabled={folderCounts.all <= 1}
                           onClick={() => onDeleteNotebook(nb.id)}
                           className="p-2 rounded-xl text-zinc-400 hover:text-rose-500 hover:bg-rose-500/10 disabled:opacity-25 transition-colors"
                         >
@@ -1794,113 +1740,13 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
         </div>
 
         {/* Cover Studio Picker Modal for Changing Any Notebook's Cover */}
-        {coverPickerNotebook && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Change cover for ${coverPickerNotebook.title}`}
-            data-testid="notebook-cover-picker"
-            onClick={() => setCoverPickerNotebookId(null)}
-            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/55 backdrop-blur-[2px]"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[680px] rounded-2xl bg-[var(--studio-popover-bg)] border border-[var(--studio-border)] shadow-[0_28px_70px_-16px_rgba(0,0,0,0.65)] p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                    Change Notebook Cover
-                  </h3>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                    {coverPickerNotebook.title} · {resolveNotebookCover(coverPickerNotebook).label}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close cover picker"
-                  onClick={() => setCoverPickerNotebookId(null)}
-                  className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100 hover:bg-zinc-900/[0.06] dark:hover:bg-white/[0.08]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-[175px_1fr] gap-5 items-center">
-                <div className="mx-auto w-[150px] sm:w-full">
-                  <NotebookCoverArt
-                    title={coverPickerNotebook.title}
-                    cover={resolveNotebookCover(coverPickerNotebook)}
-                    pageTheme={coverPickerNotebook.defaultTheme}
-                    customBgColor={coverPickerNotebook.defaultCustomBgColor}
-                    template={coverPickerNotebook.defaultTemplate}
-                    hasPdf={notebookHasPdfPages(coverPickerNotebook)}
-                    pageCount={coverPickerNotebook.pages.length}
-                  />
-                </div>
-
-                <div className="grid grid-cols-4 gap-2.5">
-                  {NOTEBOOK_COVERS.map((cov) => {
-                    const selected = resolveNotebookCover(coverPickerNotebook).id === cov.id;
-                    return (
-                      <button
-                        key={cov.id}
-                        type="button"
-                        data-testid={`cover-picker-option-${cov.id}`}
-                        aria-label={`Set cover ${cov.label}`}
-                        aria-pressed={selected}
-                        onClick={() => {
-                          onUpdateNotebookMeta(coverPickerNotebook.id, { coverId: cov.id });
-                        }}
-                        className={`group relative flex flex-col items-center gap-1.5 p-2 rounded-xl border text-center transition-all ${
-                          selected
-                            ? 'bg-[var(--studio-accent-soft)] border-[var(--studio-accent)] ring-1 ring-[var(--studio-accent-ring)]'
-                            : 'bg-[var(--studio-elevated)]/70 hover:bg-[var(--studio-elevated)] border-[var(--studio-border)]'
-                        }`}
-                      >
-                        <div className="relative w-12">
-                          <NotebookCoverArt
-                            title=""
-                            cover={cov}
-                            pageTheme={coverPickerNotebook.defaultTheme}
-                            customBgColor={coverPickerNotebook.defaultCustomBgColor}
-                            template={coverPickerNotebook.defaultTemplate}
-                            compact
-                          />
-                          {selected && (
-                            <span
-                              aria-hidden="true"
-                              className="absolute -top-1.5 -right-1.5 z-30 w-4 h-4 rounded-full bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] flex items-center justify-center shadow"
-                            >
-                              <Check className="w-2.5 h-2.5 stroke-[3]" />
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[10px] font-medium leading-tight text-zinc-800 dark:text-zinc-200 line-clamp-1">
-                          {cov.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--studio-border)]">
-                <span className="text-[11px] text-zinc-500 dark:text-zinc-400 capitalize">
-                  Collection: {resolveNotebookCover(coverPickerNotebook).category}
-                </span>
-                <button
-                  type="button"
-                  data-testid="cover-picker-done-btn"
-                  onClick={() => setCoverPickerNotebookId(null)}
-                  className="px-4 py-2 rounded-xl bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold transition-colors"
-                >
-                  Done
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <CoverPickerModal
+          notebook={coverPickerNotebook}
+          onSelectCover={(notebookId, covId) =>
+            onUpdateNotebookMeta(notebookId, { coverId: covId })
+          }
+          onClose={() => setCoverPickerNotebookId(null)}
+        />
     </div>
   );
 };

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
   Copy,
   FilePlus2,
   Pencil,
@@ -24,6 +25,7 @@ interface PageGridOverviewModalProps {
   onClose: () => void;
   onSelectPage: (pageId: string) => void;
   onRenamePage: (pageId: string, label: string) => void;
+  onToggleBookmark: (pageId: string) => void;
   onAddBlankPage: () => void;
   onDuplicatePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
@@ -38,6 +40,7 @@ interface GridOverviewCardProps {
   isVisible: boolean;
   onSelectAndClose: (pageId: string) => void;
   onRenamePage: (pageId: string, label: string) => void;
+  onToggleBookmark: (pageId: string) => void;
   onMovePage: (pageId: string, dir: 'up' | 'down') => void;
   onDuplicatePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
@@ -52,6 +55,7 @@ const GridOverviewCard: React.FC<GridOverviewCardProps> = React.memo(
     isVisible,
     onSelectAndClose,
     onRenamePage,
+    onToggleBookmark,
     onMovePage,
     onDuplicatePage,
     onDeletePage,
@@ -186,6 +190,19 @@ const GridOverviewCard: React.FC<GridOverviewCardProps> = React.memo(
           <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
+              aria-label={page.bookmarked ? `Remove bookmark on page ${index + 1}` : `Bookmark page ${index + 1}`}
+              title={page.bookmarked ? 'Remove bookmark' : 'Bookmark page'}
+              onClick={() => onToggleBookmark(page.id)}
+              className={`p-1 rounded transition-colors ${
+                page.bookmarked
+                  ? 'text-[var(--studio-accent-text)]'
+                  : 'text-zinc-400 hover:bg-zinc-200 dark:hover:bg-white/[0.08] hover:text-zinc-700 dark:hover:text-zinc-200'
+              }`}
+            >
+              <Bookmark className="w-3 h-3" fill={page.bookmarked ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              type="button"
               aria-label={`Move page ${index + 1} earlier`}
               disabled={index === 0}
               onClick={() => onMovePage(page.id, 'up')}
@@ -234,6 +251,7 @@ export const PageGridOverviewModal: React.FC<PageGridOverviewModalProps> = ({
   onClose,
   onSelectPage,
   onRenamePage,
+  onToggleBookmark,
   onAddBlankPage,
   onDuplicatePage,
   onDeletePage,
@@ -395,6 +413,7 @@ export const PageGridOverviewModal: React.FC<PageGridOverviewModalProps> = ({
                 [
                   { id: 'all', label: 'All' },
                   { id: 'titled', label: 'Titled' },
+                  { id: 'bookmarked', label: 'Bookmarked' },
                   { id: 'pdf', label: 'PDF' },
                 ] as const
               ).map((tab) => (
@@ -477,6 +496,7 @@ export const PageGridOverviewModal: React.FC<PageGridOverviewModalProps> = ({
                   }
                   onSelectAndClose={handleSelectAndClose}
                   onRenamePage={onRenamePage}
+                  onToggleBookmark={onToggleBookmark}
                   onMovePage={onMovePage}
                   onDuplicatePage={onDuplicatePage}
                   onDeletePage={onDeletePage}

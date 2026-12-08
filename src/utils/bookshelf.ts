@@ -151,8 +151,43 @@ export const FOLDER_COLOR_SWATCHES = [
   '#94a3b8',
 ];
 
-export type BookshelfFilter = 'all' | 'starred' | 'pdf' | { folderId: string };
+export type BookshelfFilter =
+  | 'all'
+  | 'starred'
+  | 'bookmarks'
+  | 'pdf'
+  | 'trash'
+  | { folderId: string };
 export type BookshelfSort = 'updated' | 'title' | 'pages';
+
+export const TRASH_RETENTION_DAYS = 30;
+export const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+export function isNotebookTrashed(notebook: Pick<Notebook, 'trashedAt'>): boolean {
+  return typeof notebook.trashedAt === 'number' && Number.isFinite(notebook.trashedAt);
+}
+
+export function getTrashDaysRemaining(trashedAt: number, now = Date.now()): number {
+  const remainingMs = trashedAt + TRASH_RETENTION_MS - now;
+  if (remainingMs <= 0) return 0;
+  return Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
+}
+
+export function purgeExpiredTrashNotebooks(
+  notebooks: Notebook[],
+  now = Date.now()
+): { kept: Notebook[]; purgedIds: string[] } {
+  const kept: Notebook[] = [];
+  const purgedIds: string[] = [];
+  for (const nb of notebooks) {
+    if (isNotebookTrashed(nb) && now - (nb.trashedAt as number) >= TRASH_RETENTION_MS) {
+      purgedIds.push(nb.id);
+    } else {
+      kept.push(nb);
+    }
+  }
+  return { kept, purgedIds };
+}
 
 export function getCoverPresetById(id?: NotebookCoverId): NotebookCoverPreset | undefined {
   if (!id) return undefined;
@@ -214,32 +249,53 @@ export function notebookHasPdfPages(notebook: Pick<Notebook, 'pages'>): boolean 
   return notebook.pages.some((p) => Boolean(p.pdfRef));
 }
 
+export function notebookBookmarkCount(notebook: Pick<Notebook, 'pages'>): number {
+  let total = 0;
+  for (const p of notebook.pages) {
+    if (p.bookmarked) total += 1;
+  }
+  return total;
+}
+
 export function computeFolderCounts(
   notebooks: Notebook[],
   folders: NotebookFolder[]
 ): {
   all: number;
   starred: number;
+  bookmarks: number;
   pdf: number;
+  trash: number;
   byFolder: Record<string, number>;
 } {
   const byFolder: Record<string, number> = {};
   for (const f of folders) {
     byFolder[f.id] = 0;
   }
+  let all = 0;
   let starred = 0;
+  let bookmarks = 0;
   let pdf = 0;
+  let trash = 0;
   for (const nb of notebooks) {
+    if (isNotebookTrashed(nb)) {
+      trash += 1;
+      continue;
+    }
+    all += 1;
     if (nb.starred) starred += 1;
+    bookmarks += notebookBookmarkCount(nb);
     if (notebookHasPdfPages(nb)) pdf += 1;
     if (nb.folderId && Object.prototype.hasOwnProperty.call(byFolder, nb.folderId)) {
       byFolder[nb.folderId] += 1;
     }
   }
   return {
-    all: notebooks.length,
+    all,
     starred,
+    bookmarks,
     pdf,
+    trash,
     byFolder,
   };
 }
@@ -256,18 +312,33 @@ export function filterAndSortNotebooks(
   const sortBy = options.sortBy ?? 'updated';
 
   const filtered = notebooks.filter((nb) => {
-    if (options.filter === 'starred' && !nb.starred) return false;
-    if (options.filter === 'pdf' && !notebookHasPdfPages(nb)) return false;
-    if (typeof options.filter === 'object' && nb.folderId !== options.filter.folderId) {
-      return false;
+    const trashed = isNotebookTrashed(nb);
+    if (options.filter === 'trash') {
+      if (!trashed) return false;
+    } else {
+      if (trashed) return false;
+      if (options.filter === 'starred' && !nb.starred) return false;
+      if (options.filter === 'bookmarks' && notebookBookmarkCount(nb) === 0) return false;
+      if (options.filter === 'pdf' && !notebookHasPdfPages(nb)) return false;
+      if (typeof options.filter === 'object' && nb.folderId !== options.filter.folderId) {
+        return false;
+      }
     }
 
     if (!query) return true;
     if (nb.title.toLowerCase().includes(query)) return true;
-    return nb.pages.some((p) => Boolean(p.label && p.label.toLowerCase().includes(query)));
+    return nb.pages.some(
+      (p) =>
+        Boolean(p.label && p.label.toLowerCase().includes(query)) ||
+        Boolean(p.texts?.some((t) => t.content.toLowerCase().includes(query))) ||
+        Boolean(p.stickyNotes?.some((s) => s.content.toLowerCase().includes(query)))
+    );
   });
 
   return [...filtered].sort((a, b) => {
+    if (options.filter === 'trash') {
+      return (b.trashedAt ?? 0) - (a.trashedAt ?? 0);
+    }
     if (sortBy === 'title') {
       return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
     }

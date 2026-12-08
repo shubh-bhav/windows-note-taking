@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Bookmark,
   ChevronDown,
   Copy,
   FilePlus2,
@@ -36,6 +37,7 @@ interface PageSidebarProps {
   onChangeViewMode: (mode: SidebarViewMode) => void;
   onOpenGridOverview: () => void;
   onRenamePage: (pageId: string, label: string) => void;
+  onToggleBookmark: (pageId: string) => void;
   onToggleApplyGlobally: (val: boolean) => void;
   onSelectPage: (pageId: string) => void;
   onAddBlankPage: () => void;
@@ -157,6 +159,7 @@ interface PageThumbnailCardProps {
   isVisible: boolean;
   onSelectPage: (pageId: string) => void;
   onRenamePage: (pageId: string, label: string) => void;
+  onToggleBookmark: (pageId: string) => void;
   onMovePage: (pageId: string, dir: 'up' | 'down') => void;
   onDuplicatePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
@@ -171,6 +174,7 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
     isVisible,
     onSelectPage,
     onRenamePage,
+    onToggleBookmark,
     onMovePage,
     onDuplicatePage,
     onDeletePage,
@@ -305,6 +309,19 @@ const PageThumbnailCard: React.FC<PageThumbnailCardProps> = React.memo(
           <div className="flex items-center gap-0.5 opacity-45 sm:opacity-35 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
             <button
               type="button"
+              aria-label={page.bookmarked ? `Remove bookmark on page ${index + 1}` : `Bookmark page ${index + 1}`}
+              title={page.bookmarked ? 'Remove bookmark' : 'Bookmark page'}
+              onClick={() => onToggleBookmark(page.id)}
+              className={`p-1 rounded transition-colors ${
+                page.bookmarked
+                  ? 'text-[var(--studio-accent-text)] opacity-100'
+                  : 'text-zinc-500 hover:bg-zinc-200 dark:hover:bg-white/[0.08]'
+              }`}
+            >
+              <Bookmark className="w-3 h-3" fill={page.bookmarked ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              type="button"
               aria-label={`Move page ${index + 1} up`}
               disabled={index === 0}
               onClick={() => onMovePage(page.id, 'up')}
@@ -352,6 +369,7 @@ interface PageCompactRowProps {
   isActive: boolean;
   onSelectPage: (pageId: string) => void;
   onRenamePage: (pageId: string, label: string) => void;
+  onToggleBookmark: (pageId: string) => void;
   onMovePage: (pageId: string, dir: 'up' | 'down') => void;
   onDuplicatePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
@@ -365,6 +383,7 @@ const PageCompactRow: React.FC<PageCompactRowProps> = React.memo(
     isActive,
     onSelectPage,
     onRenamePage,
+    onToggleBookmark,
     onMovePage,
     onDuplicatePage,
     onDeletePage,
@@ -469,6 +488,18 @@ const PageCompactRow: React.FC<PageCompactRowProps> = React.memo(
             <div className="hidden group-hover:flex items-center gap-0.5">
               <button
                 type="button"
+                aria-label={page.bookmarked ? `Remove bookmark on page ${index + 1}` : `Bookmark page ${index + 1}`}
+                onClick={() => onToggleBookmark(page.id)}
+                className={`p-1 rounded ${
+                  page.bookmarked
+                    ? 'text-[var(--studio-accent-text)]'
+                    : 'text-zinc-500 hover:bg-zinc-200 dark:hover:bg-white/[0.08]'
+                }`}
+              >
+                <Bookmark className="w-3 h-3" fill={page.bookmarked ? 'currentColor' : 'none'} />
+              </button>
+              <button
+                type="button"
                 aria-label={`Rename page ${index + 1}`}
                 onClick={() => setIsEditingTitle(true)}
                 className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-white/[0.08] text-zinc-500"
@@ -528,6 +559,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   onChangeViewMode,
   onOpenGridOverview,
   onRenamePage,
+  onToggleBookmark,
   onToggleApplyGlobally,
   onSelectPage,
   onAddBlankPage,
@@ -543,6 +575,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const [visiblePageIds, setVisiblePageIds] = useState<Set<string>>(() => new Set());
+  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const activePage = pages.find((p) => p.id === activePageId) ?? pages[0];
   const currentCustomHex = normalizeHexColor(activePage?.customBgColor, '#1b2434');
   const [pageSetupOpen, setPageSetupOpen] = useState(true);
@@ -954,9 +987,24 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
       {/* Pages Navigator Header */}
       <div className="px-3.5 py-2.5 space-y-2 border-b border-[var(--studio-border)]">
         <div className="flex items-center justify-between gap-1.5">
-          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-200 tabular-nums whitespace-nowrap shrink-0">
-            {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
-          </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-200 tabular-nums whitespace-nowrap shrink-0">
+              {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
+            </span>
+            <button
+              type="button"
+              data-testid="sidebar-filter-bookmarked"
+              title={bookmarkedOnly ? 'Show all pages' : 'Show bookmarked pages only'}
+              onClick={() => setBookmarkedOnly((v) => !v)}
+              className={`p-1 rounded-md transition-colors ${
+                bookmarkedOnly
+                  ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
+                  : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200'
+              }`}
+            >
+              <Bookmark className="w-3.5 h-3.5" fill={bookmarkedOnly ? 'currentColor' : 'none'} />
+            </button>
+          </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <div
@@ -1053,8 +1101,19 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
           viewMode === 'compact' ? 'space-y-1' : 'space-y-2'
         }`}
       >
-        {viewMode === 'compact'
-          ? pages.map((page, index) => (
+        {(() => {
+          const indexedPages = pages
+            .map((page, index) => ({ page, index }))
+            .filter((item) => !bookmarkedOnly || Boolean(item.page.bookmarked));
+          if (indexedPages.length === 0) {
+            return (
+              <div className="py-10 px-3 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                No bookmarked pages in this notebook yet.
+              </div>
+            );
+          }
+          return indexedPages.map(({ page, index }) =>
+            viewMode === 'compact' ? (
               <PageCompactRow
                 key={page.id}
                 page={page}
@@ -1063,12 +1122,12 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                 isActive={page.id === activePageId}
                 onSelectPage={onSelectPage}
                 onRenamePage={onRenamePage}
+                onToggleBookmark={onToggleBookmark}
                 onMovePage={onMovePage}
                 onDuplicatePage={onDuplicatePage}
                 onDeletePage={onDeletePage}
               />
-            ))
-          : pages.map((page, index) => (
+            ) : (
               <PageThumbnailCard
                 key={page.id}
                 page={page}
@@ -1082,11 +1141,14 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
                 }
                 onSelectPage={onSelectPage}
                 onRenamePage={onRenamePage}
+                onToggleBookmark={onToggleBookmark}
                 onMovePage={onMovePage}
                 onDuplicatePage={onDuplicatePage}
                 onDeletePage={onDeletePage}
               />
-            ))}
+            )
+          );
+        })()}
       </div>
     </aside>
   );
