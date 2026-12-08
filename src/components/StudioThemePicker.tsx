@@ -51,7 +51,7 @@ export const StudioThemePicker: React.FC<StudioThemePickerProps> = ({
         aria-expanded={isOpen}
         title={`Color Theme (${activeTheme.name})`}
         onClick={onToggleOpen}
-        className={`relative p-1.5 sm:p-2 rounded-xl transition-colors ${
+        className={`relative p-1.5 sm:p-2 rounded-xl transition-all active:scale-[0.95] ${
           isOpen
             ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] ring-1 ring-[var(--studio-accent-ring)]'
             : 'text-[var(--studio-accent-text)] hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06]'
@@ -66,7 +66,7 @@ export const StudioThemePicker: React.FC<StudioThemePickerProps> = ({
         aria-label={uiDark ? 'Switch workspace to light mode' : 'Switch workspace to dark mode'}
         title={uiDark ? 'Light Mode' : 'Dark Mode'}
         onClick={onToggleUiDark}
-        className="p-1.5 sm:p-2 rounded-xl text-zinc-500 dark:text-zinc-400 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06] transition-colors"
+        className="p-1.5 sm:p-2 rounded-xl text-zinc-500 dark:text-zinc-400 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06] transition-all active:scale-[0.95]"
       >
         {uiDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
       </button>
@@ -76,7 +76,7 @@ export const StudioThemePicker: React.FC<StudioThemePickerProps> = ({
           role="dialog"
           aria-label="Studio color themes"
           data-testid={`${testIdPrefix}studio-theme-popover`}
-          className="absolute right-0 top-full mt-2 w-[356px] sm:w-[372px] max-w-[calc(100vw-16px)] rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-[0_20px_50px_-12px_rgba(0,0,0,0.45)] p-3.5 space-y-3 z-50"
+          className="studio-sheet-enter absolute right-0 top-full mt-2 w-[356px] sm:w-[372px] max-w-[calc(100vw-16px)] rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-[0_20px_50px_-12px_rgba(0,0,0,0.45)] p-3.5 space-y-3 z-50"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">

@@ -109,3 +109,75 @@ test('exports custom page size (A4 landscape) with matching PDF dimensions', asy
   assert.equal(Math.round(size.width), Math.round(1123 * 0.75));
   assert.equal(Math.round(size.height), Math.round(794 * 0.75));
 });
+
+test('exports planner, engineering, and study templates with custom spacing and margins to PDF', async () => {
+  const notebook = createWelcomeNotebook();
+  const base = notebook.pages[0];
+  notebook.pages = [
+    { ...base, id: 'p-planner', template: 'planner', lineSpacingPx: 34 },
+    { ...base, id: 'p-eng', template: 'engineering', lineSpacingPx: 18 },
+    { ...base, id: 'p-study', template: 'study', lineSpacingPx: 30 },
+    { ...base, id: 'p-grid-margin', template: 'grid', lineSpacingPx: 24, marginLeftPx: 88 },
+  ];
+
+  const outBytes = await exportNotebookToPdf(notebook);
+  const loaded = await PDFDocument.load(outBytes);
+  assert.equal(loaded.getPageCount(), 4);
+  assert.ok(outBytes.byteLength > 1500);
+});
+
+test('exports shapes with custom fill colors, opacity, and dashed or dotted borders to PDF', async () => {
+  const notebook = createWelcomeNotebook();
+  const base = notebook.pages[0];
+  notebook.pages = [
+    {
+      ...base,
+      strokes: [
+        {
+          id: 'shape-filled-dashed',
+          tool: 'ballpoint',
+          color: '#0284c7',
+          widthMm: 1.8,
+          opacity: 1,
+          fillColor: '#38bdf8',
+          fillOpacity: 0.35,
+          strokeStyle: 'dashed',
+          isShape: true,
+          shapeType: 'rectangle',
+          points: [
+            { x: 100, y: 100, pressure: 0.5 },
+            { x: 300, y: 100, pressure: 0.5 },
+            { x: 300, y: 240, pressure: 0.5 },
+            { x: 100, y: 240, pressure: 0.5 },
+            { x: 100, y: 100, pressure: 0.5 },
+          ],
+          createdAt: 1,
+        },
+        {
+          id: 'shape-dotted-arrow',
+          tool: 'ballpoint',
+          color: '#e11d48',
+          widthMm: 2.0,
+          opacity: 1,
+          strokeStyle: 'dotted',
+          isShape: true,
+          shapeType: 'arrow',
+          points: [
+            { x: 120, y: 300, pressure: 0.5 },
+            { x: 340, y: 340, pressure: 0.5 },
+            { x: 320, y: 325, pressure: 0.5 },
+            { x: 340, y: 340, pressure: 0.5 },
+            { x: 324, y: 355, pressure: 0.5 },
+          ],
+          createdAt: 2,
+        },
+      ],
+    },
+  ];
+
+  const outBytes = await exportNotebookToPdf(notebook);
+  const loaded = await PDFDocument.load(outBytes);
+  assert.equal(loaded.getPageCount(), 1);
+  assert.ok(outBytes.byteLength > 1200);
+});
+

@@ -1,7 +1,9 @@
 import React from 'react';
 import {
   BookOpen,
+  Columns2,
   Expand,
+  EyeOff,
   FileDown,
   Keyboard,
   LayoutGrid,
@@ -12,19 +14,37 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { StudioThemeId } from '../types/notebook';
+import { NotePage, PageTemplate, PageTheme, StudioThemeId } from '../types/notebook';
 import { LekhanLogo, LekhanWordmark } from './LekhanLogo';
+import { PageStylePopover } from './PageStylePopover';
+import { PomodoroPopover } from './PomodoroPopover';
 import { StudioThemePicker } from './StudioThemePicker';
 
 interface TopHeaderBarProps {
   notebookTitle: string;
   onRenameNotebook: (title: string) => void;
+  activePage?: NotePage;
   pageNumber: number;
   pageCount: number;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   gridOverviewOpen: boolean;
   onToggleGridOverview: () => void;
+  spreadView: boolean;
+  onToggleSpreadView: () => void;
+  pageStyleOpen: boolean;
+  onTogglePageStylePopover: () => void;
+  onClosePageStylePopover: () => void;
+  applyTemplateGlobally: boolean;
+  onToggleApplyGlobally: (val: boolean) => void;
+  onChangeTemplate: (template: PageTemplate) => void;
+  onChangeTheme: (theme: PageTheme, customColor?: string) => void;
+  onChangeLineSpacing: (spacingPx: number | undefined) => void;
+  onChangeMarginLeft: (marginPx: number | undefined) => void;
+  onChangePageSize: (width: number, height: number) => void;
+  pomodoroOpen: boolean;
+  onTogglePomodoroPopover: () => void;
+  onClosePomodoroPopover: () => void;
   onOpenBookshelf: () => void;
   onOpenSearch: () => void;
   uiDark: boolean;
@@ -37,6 +57,9 @@ interface TopHeaderBarProps {
   onCloseThemePopover: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  autoHideChrome: boolean;
+  onToggleAutoHideChrome: () => void;
+  chromeHidden: boolean;
   showShortcuts: boolean;
   onToggleShortcuts: () => void;
   zoom: number;
@@ -52,12 +75,28 @@ interface TopHeaderBarProps {
 export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
   notebookTitle,
   onRenameNotebook,
+  activePage,
   pageNumber,
   pageCount,
   sidebarOpen,
   onToggleSidebar,
   gridOverviewOpen,
   onToggleGridOverview,
+  spreadView,
+  onToggleSpreadView,
+  pageStyleOpen,
+  onTogglePageStylePopover,
+  onClosePageStylePopover,
+  applyTemplateGlobally,
+  onToggleApplyGlobally,
+  onChangeTemplate,
+  onChangeTheme,
+  onChangeLineSpacing,
+  onChangeMarginLeft,
+  onChangePageSize,
+  pomodoroOpen,
+  onTogglePomodoroPopover,
+  onClosePomodoroPopover,
   onOpenBookshelf,
   onOpenSearch,
   uiDark,
@@ -70,6 +109,9 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
   onCloseThemePopover,
   isFullscreen,
   onToggleFullscreen,
+  autoHideChrome,
+  onToggleAutoHideChrome,
+  chromeHidden,
   showShortcuts,
   onToggleShortcuts,
   zoom,
@@ -81,16 +123,26 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
   isExportingPdf,
   pwaButton,
 }) => {
+  const isHiddenInFocus = isFullscreen && autoHideChrome && chromeHidden;
+
   return (
-    <header className="shrink-0 z-30 w-full h-12 px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-6 bg-[var(--studio-panel-translucent)] backdrop-blur-md border-b border-[var(--studio-border)] transition-colors duration-150">
+    <header
+      data-testid="studio-header"
+      data-chrome-hidden={isHiddenInFocus ? 'true' : 'false'}
+      className={`${
+        isFullscreen ? 'fixed top-0 inset-x-0' : 'relative shrink-0'
+      } z-[45] w-full h-12 px-2 sm:px-3.5 flex items-center justify-between gap-1.5 sm:gap-3 bg-[var(--studio-panel-translucent)] backdrop-blur-md border-b border-[var(--studio-border)] transition-[transform,opacity,background-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        isHiddenInFocus ? '-translate-y-full opacity-0 pointer-events-none' : 'translate-y-0 opacity-100'
+      }`}
+    >
       {/* Left Zone: Sidebar Toggle, Bookshelf Trigger & Document Title */}
-      <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink-0 sm:shrink">
+      <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink-0 sm:shrink">
         <button
           type="button"
           aria-label={sidebarOpen ? 'Collapse page sidebar' : 'Expand page sidebar'}
           title={sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar'}
           onClick={onToggleSidebar}
-          className={`p-1.5 sm:p-2 rounded-xl transition-colors shrink-0 ${
+          className={`p-1.5 sm:p-2 rounded-xl transition-all duration-150 active:scale-[0.96] shrink-0 ${
             sidebarOpen
               ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
               : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06]'
@@ -105,15 +157,15 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
           aria-label="Library and PDF"
           title="Open Bookshelf Library"
           onClick={onOpenBookshelf}
-          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-[var(--studio-elevated)] hover:opacity-90 border border-[var(--studio-border)] transition-colors whitespace-nowrap shrink-0"
+          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-[var(--studio-elevated)] hover:opacity-90 border border-[var(--studio-border)] transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0"
         >
           <BookOpen className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
           <span className="hidden sm:inline">Library</span>
         </button>
 
-        <div className="hidden md:flex items-center gap-2 pl-1 min-w-0">
+        <div className="hidden md:flex items-center gap-1.5 pl-0.5 min-w-0">
           <LekhanLogo size={22} />
-          <LekhanWordmark className="text-[17px] font-bold leading-none text-zinc-900 dark:text-zinc-100 shrink-0" />
+          <LekhanWordmark className="text-[16px] font-bold leading-none text-zinc-900 dark:text-zinc-100 shrink-0" />
           <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700 select-none">
             /
           </span>
@@ -124,12 +176,12 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
           aria-label="Notebook title"
           value={notebookTitle}
           onChange={(e) => onRenameNotebook(e.target.value)}
-          className="hidden sm:block bg-transparent font-display text-sm font-medium tracking-tight text-zinc-800 dark:text-zinc-200 focus:outline-none focus:bg-[var(--studio-elevated)] focus:ring-1 focus:ring-[var(--studio-accent-ring)] rounded-lg px-2 py-1 min-w-[120px] max-w-[260px] truncate hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.04] transition-colors"
+          className="hidden sm:block bg-transparent font-display text-sm font-medium tracking-tight text-zinc-800 dark:text-zinc-200 focus:outline-none focus:bg-[var(--studio-elevated)] focus:ring-1 focus:ring-[var(--studio-accent-ring)] rounded-lg px-2 py-1 min-w-[100px] max-w-[160px] xl:max-w-[220px] truncate hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.04] transition-colors"
         />
       </div>
 
-      {/* Center Zone: Page Grid Indicator & Zoom Stepper */}
-      <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+      {/* Center Zone: Page Grid, Page Style Popover, Spread Toggle & Zoom Stepper */}
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         <button
           type="button"
           data-testid="toolbar-grid-overview"
@@ -137,17 +189,48 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
           aria-expanded={gridOverviewOpen}
           title="All Pages Grid Overview (G)"
           onClick={onToggleGridOverview}
-          className={`flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium tabular-nums transition-colors whitespace-nowrap shrink-0 border ${
+          className={`flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium tabular-nums transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 border ${
             gridOverviewOpen
               ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] border-[var(--studio-accent-ring)]'
               : 'bg-[var(--studio-elevated)] hover:opacity-90 text-zinc-700 dark:text-zinc-200 border-[var(--studio-border)]'
           }`}
         >
           <LayoutGrid className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
-          <span className="hidden sm:inline">Page</span>
+          <span className="hidden lg:inline">Page</span>
           <span>
             {pageNumber}/{pageCount}
           </span>
+        </button>
+
+        <PageStylePopover
+          activePage={activePage}
+          isOpen={pageStyleOpen}
+          onToggleOpen={onTogglePageStylePopover}
+          onClose={onClosePageStylePopover}
+          applyGlobally={applyTemplateGlobally}
+          onToggleApplyGlobally={onToggleApplyGlobally}
+          onChangeTemplate={onChangeTemplate}
+          onChangeTheme={onChangeTheme}
+          onChangeLineSpacing={onChangeLineSpacing}
+          onChangeMarginLeft={onChangeMarginLeft}
+          onChangePageSize={onChangePageSize}
+        />
+
+        <button
+          type="button"
+          data-testid="view-mode-spread-toggle"
+          aria-label={spreadView ? 'Switch to single-page vertical scroll' : 'Switch to two-page spread view'}
+          aria-pressed={spreadView}
+          title="Two-Page Spread View (D)"
+          onClick={onToggleSpreadView}
+          className={`hidden md:flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 border ${
+            spreadView
+              ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] border-[var(--studio-accent-ring)]'
+              : 'bg-[var(--studio-elevated)] hover:opacity-90 text-zinc-700 dark:text-zinc-200 border-[var(--studio-border)]'
+          }`}
+        >
+          <Columns2 className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
+          <span className="hidden xl:inline">{spreadView ? 'Spread' : 'Single'}</span>
         </button>
 
         <div className="flex items-center bg-[var(--studio-elevated)] rounded-xl p-0.5 border border-[var(--studio-border)]">
@@ -156,7 +239,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
             aria-label="Zoom out"
             title="Zoom out"
             onClick={onZoomOut}
-            className="p-1 sm:p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300 transition-colors"
+            className="p-1 sm:p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300 transition-colors active:scale-[0.95]"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -165,7 +248,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
             aria-label="Reset zoom to 100%"
             title="Click to reset to 100%"
             onClick={onResetZoom}
-            className="px-1 sm:px-2 text-[11px] sm:text-xs font-mono font-medium tabular-nums text-zinc-700 dark:text-zinc-200 min-w-[34px] sm:min-w-[48px] text-center hover:text-[var(--studio-accent-text)] transition-colors"
+            className="px-1 sm:px-2 text-[11px] sm:text-xs font-mono font-medium tabular-nums text-zinc-700 dark:text-zinc-200 min-w-[34px] sm:min-w-[44px] text-center hover:text-[var(--studio-accent-text)] transition-colors"
           >
             {Math.round(zoom * 100)}%
           </button>
@@ -174,13 +257,14 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
             aria-label="Zoom in"
             title="Zoom in"
             onClick={onZoomIn}
-            className="p-1 sm:p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300 transition-colors"
+            className="p-1 sm:p-1.5 rounded-lg hover:bg-white/80 dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300 transition-colors active:scale-[0.95]"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
           <div className="hidden sm:block h-3.5 w-px bg-zinc-300/70 dark:bg-white/[0.08] mx-0.5" />
           <button
             type="button"
+            data-testid="toolbar-fit-width"
             onClick={onFitWidth}
             title="Fit page width"
             className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-white/80 dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0"
@@ -191,9 +275,15 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
         </div>
       </div>
 
-      {/* Right Zone: Search, Utilities, Studio Theme Picker & Primary Export Action */}
+      {/* Right Zone: Pomodoro, Search, Shortcuts, Focus, Theme Picker & Export */}
       <div className="relative flex items-center gap-0.5 sm:gap-1.5 shrink-0">
         {pwaButton}
+
+        <PomodoroPopover
+          isOpen={pomodoroOpen}
+          onToggleOpen={onTogglePomodoroPopover}
+          onClose={onClosePomodoroPopover}
+        />
 
         <button
           type="button"
@@ -201,10 +291,10 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
           aria-label="Global search (Ctrl+K)"
           title="Search notebooks & notes (Ctrl+K)"
           onClick={onOpenSearch}
-          className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06] border border-transparent hover:border-[var(--studio-border)] transition-colors whitespace-nowrap shrink-0"
+          className="flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06] border border-transparent hover:border-[var(--studio-border)] transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0"
         >
           <Search className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
-          <span className="hidden lg:inline">Search</span>
+          <span className="hidden xl:inline">Search</span>
         </button>
 
         <button
@@ -214,22 +304,42 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
           aria-expanded={showShortcuts}
           title="Keyboard & Tablet Shortcuts (?)"
           onClick={onToggleShortcuts}
-          className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+          className={`hidden md:flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 ${
             showShortcuts
               ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] border border-[var(--studio-accent-ring)]'
               : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06] border border-transparent'
           }`}
         >
           <Keyboard className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
-          <span className="hidden lg:inline">Shortcuts</span>
+          <span className="hidden 2xl:inline">Shortcuts</span>
         </button>
+
+        {isFullscreen && (
+          <button
+            type="button"
+            data-testid="focus-autohide-toggle"
+            aria-label={autoHideChrome ? 'Disable auto-hide controls' : 'Auto-hide controls in focus mode'}
+            aria-pressed={autoHideChrome}
+            title={autoHideChrome ? 'Auto-Hide Controls: On' : 'Auto-Hide Controls: Off'}
+            onClick={onToggleAutoHideChrome}
+            className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 active:scale-[0.97] border whitespace-nowrap shrink-0 ${
+              autoHideChrome
+                ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] border-[var(--studio-accent-ring)]'
+                : 'text-zinc-500 dark:text-zinc-400 border-[var(--studio-border)] hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06]'
+            }`}
+          >
+            <EyeOff className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Auto-Hide</span>
+          </button>
+        )}
 
         <button
           type="button"
+          data-testid="fullscreen-focus-toggle"
           aria-label={isFullscreen ? 'Exit fullscreen focus mode' : 'Enter fullscreen focus mode'}
           title={isFullscreen ? 'Exit Focus Fullscreen (F)' : 'Focus Fullscreen (F)'}
           onClick={onToggleFullscreen}
-          className={`hidden sm:inline-flex p-2 rounded-xl transition-colors ${
+          className={`hidden sm:inline-flex p-2 rounded-xl transition-all duration-150 active:scale-[0.96] ${
             isFullscreen
               ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
               : 'text-zinc-500 dark:text-zinc-400 hover:bg-zinc-900/[0.05] dark:hover:bg-white/[0.06]'
@@ -254,7 +364,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
           aria-label="Export PDF"
           onClick={onExportPdf}
           disabled={isExportingPdf}
-          className="flex items-center gap-1.5 px-2 sm:px-3.5 py-1.5 rounded-xl bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] disabled:opacity-60 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ml-0.5 shadow-sm"
+          className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] disabled:opacity-60 text-xs font-semibold transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 ml-0.5 shadow-sm"
         >
           <FileDown className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">{isExportingPdf ? 'Exporting...' : 'Export PDF'}</span>

@@ -373,3 +373,49 @@ test('caches immutable stroke bounds and preserves array reference on empty eras
   assert.equal(hit.strokes.length, 1);
   assert.equal(hit.strokes[0].id, 's2');
 });
+
+test('locked shapes and images are protected from erasers and lasso selection', () => {
+  const lockedShape = makeStroke(
+    [
+      { x: 40, y: 40, pressure: 0.5 },
+      { x: 100, y: 40, pressure: 0.5 },
+      { x: 100, y: 100, pressure: 0.5 },
+      { x: 40, y: 100, pressure: 0.5 },
+      { x: 40, y: 40, pressure: 0.5 },
+    ],
+    { id: 'locked-rect', isShape: true, shapeType: 'rectangle', locked: true }
+  );
+
+  const eraseStrokeRes = eraseStrokesByStroke([lockedShape], 70, 40, 20, false);
+  assert.equal(eraseStrokeRes.changed, false);
+  assert.equal(eraseStrokeRes.strokes.length, 1);
+
+  const erasePrecisionRes = eraseStrokesPrecision([lockedShape], 70, 40, 20, false, () => 'sp');
+  assert.equal(erasePrecisionRes.changed, false);
+  assert.equal(erasePrecisionRes.strokes.length, 1);
+
+  const poly = [
+    { x: 0, y: 0 },
+    { x: 150, y: 0 },
+    { x: 150, y: 150 },
+    { x: 0, y: 150 },
+  ];
+  assert.equal(isStrokeInLasso(lockedShape, poly), false);
+
+  const lockedImg: PageImage = {
+    id: 'img-locked',
+    dataUrl: 'data:image/png;base64,',
+    x: 20,
+    y: 20,
+    width: 60,
+    height: 60,
+    naturalWidth: 100,
+    naturalHeight: 100,
+    rotation: 0,
+    aspectLocked: true,
+    locked: true,
+    zIndex: 1,
+  };
+  assert.equal(isImageInLasso(lockedImg, poly), false);
+});
+

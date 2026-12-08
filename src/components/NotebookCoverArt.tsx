@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import { NotebookCoverPreset } from '../utils/bookshelf';
 import { getPagePalette } from '../utils/pageColor';
+import { getTemplateMeta } from '../utils/pageTemplates';
 import { PageTemplate, PageTheme } from '../types/notebook';
 
 interface NotebookCoverArtProps {
@@ -30,11 +31,7 @@ export const NotebookCoverArt: React.FC<NotebookCoverArtProps> = ({
   const paperPalette = getPagePalette(pageTheme, customBgColor);
   const titleTextColor = cover.isLight ? '#1f1a16' : '#f9fafb';
   const subTextColor = cover.isLight ? 'rgba(31, 26, 22, 0.72)' : 'rgba(249, 250, 251, 0.74)';
-  const templateLabel = hasPdf
-    ? 'PDF Studio'
-    : template === 'cornell'
-      ? 'Cornell'
-      : `${template.charAt(0).toUpperCase()}${template.slice(1)}`;
+  const templateLabel = hasPdf ? 'PDF Studio' : getTemplateMeta(template).shortLabel;
 
   return (
     <div

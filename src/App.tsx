@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FilePlus2, FileUp, FolderCheck, FolderPlus, X } from 'lucide-react';
+import { Check, Eye, FilePlus2, FileUp, FolderCheck, FolderPlus, X } from 'lucide-react';
 import {
   clamp,
   eraseStrokesByStroke,
@@ -53,11 +53,18 @@ import {
 import { exportNotebookToPdf } from './utils/pdfExport';
 import { isDarkPageTheme } from './utils/pageColor';
 import {
+  clampMarginPx,
+  clampSpacingPx,
+  pairPagesIntoSpreads,
+} from './utils/pageTemplates';
+import {
   LassoClipboardPayload,
   buildLassoClipboardPayload,
   materializePastedLasso,
 } from './utils/lassoClipboard';
-import { importPdfFileToPages } from './utils/pdfService';
+import { importPdfFileToPages, renderPdfPageToCanvas } from './utils/pdfService';
+import { normalizeSelectedPdfText } from './utils/pdfTextSelection';
+import { captureAnnotatedPageSnapshot, SnapshotCropRect } from './utils/snapshotCapture';
 import {
   StorageLocationStatus,
   chooseStorageFolderAndSync,
@@ -143,6 +150,9 @@ export default function App() {
   const [uiDark, setUiDark] = useState<boolean>(true);
   const [studioTheme, setStudioTheme] = useState<StudioThemeId>(DEFAULT_STUDIO_THEME);
   const [themePopoverOpen, setThemePopoverOpen] = useState<boolean>(false);
+  const [pageStyleOpen, setPageStyleOpen] = useState<boolean>(false);
+  const [pomodoroOpen, setPomodoroOpen] = useState<boolean>(false);
+  const [spreadView, setSpreadView] = useState<boolean>(false);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(
     typeof window !== 'undefined' ? window.innerWidth >= 900 : true
   );
@@ -153,6 +163,7 @@ export default function App() {
   );
   const [spacePanning, setSpacePanning] = useState<boolean>(false);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+  const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [selectedStickyNoteId, setSelectedStickyNoteId] = useState<string | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
@@ -164,7 +175,17 @@ export default function App() {
   const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [clipboardNotice, setClipboardNotice] = useState<{
+    message: string;
+    detail?: string;
+    previewDataUrl?: string;
+  } | null>(null);
+  const [selectedPdfText, setSelectedPdfText] = useState<string>('');
+  const selectedPdfTextRef = useRef<string>('');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [autoHideChrome, setAutoHideChrome] = useState<boolean>(false);
+  const [chromeHidden, setChromeHidden] = useState<boolean>(false);
+  const focusIdleTimerRef = useRef<number | null>(null);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
   const [sidebarViewMode, setSidebarViewMode] = useState<SidebarViewMode>('preview');
   const [penPresets, setPenPresets] = useState<PenPreset[]>(() => DEFAULT_PEN_PRESETS);
@@ -186,8 +207,8 @@ export default function App() {
   const contextInsertPosRef = useRef<{ pageId: string; x: number; y: number } | null>(null);
   const lastHoverPointRef = useRef<{ pageId: string; x: number; y: number } | null>(null);
   const internalClipboardRef = useRef<
-    | { type: 'text'; text: PageText }
-    | { type: 'image'; image: PageImage }
+    | { type: 'text'; text: PageText; blurCountAtCopy: number; adaptThemeColor?: boolean }
+    | { type: 'image'; image: PageImage; blurCountAtCopy: number }
     | { type: 'selection'; payload: LassoClipboardPayload; blurCountAtCopy: number }
     | null
   >(null);
@@ -210,6 +231,12 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [exportNotice]);
 
+  useEffect(() => {
+    if (!clipboardNotice) return;
+    const id = window.setTimeout(() => setClipboardNotice(null), 3800);
+    return () => window.clearTimeout(id);
+  }, [clipboardNotice]);
+
   // Sync dark mode class and studio color theme attribute on <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -227,13 +254,63 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const clearFocusIdleTimer = useCallback(() => {
+    if (focusIdleTimerRef.current !== null) {
+      window.clearTimeout(focusIdleTimerRef.current);
+      focusIdleTimerRef.current = null;
+    }
+  }, []);
+
+  const hasAnyPopoverOpen =
+    themePopoverOpen ||
+    pageStyleOpen ||
+    pomodoroOpen ||
+    Boolean(openDockPopover) ||
+    drawerOpen ||
+    gridOverviewOpen ||
+    globalSearchOpen ||
+    showShortcuts;
+
+  const scheduleFocusAutoHide = useCallback(() => {
+    clearFocusIdleTimer();
+    if (!isFullscreen || !autoHideChrome || hasAnyPopoverOpen) return;
+    focusIdleTimerRef.current = window.setTimeout(() => {
+      focusIdleTimerRef.current = null;
+      setChromeHidden(true);
+    }, 2600);
+  }, [clearFocusIdleTimer, isFullscreen, autoHideChrome, hasAnyPopoverOpen]);
+
+  const revealFocusChrome = useCallback(() => {
+    setChromeHidden(false);
+    scheduleFocusAutoHide();
+  }, [scheduleFocusAutoHide]);
+
+  useEffect(() => {
+    if (!isFullscreen || !autoHideChrome) {
+      clearFocusIdleTimer();
+      setChromeHidden(false);
+      return;
+    }
+    if (hasAnyPopoverOpen) {
+      clearFocusIdleTimer();
+      setChromeHidden(false);
+      return;
+    }
+    scheduleFocusAutoHide();
+    return () => {
+      clearFocusIdleTimer();
+    };
+  }, [isFullscreen, autoHideChrome, hasAnyPopoverOpen, scheduleFocusAutoHide, clearFocusIdleTimer]);
+
   const handleToggleFullscreen = useCallback(() => {
     const next = !isFullscreen;
     setIsFullscreen(next);
     if (next) {
       setSidebarOpen(false);
+      setChromeHidden(false);
       document.documentElement.requestFullscreen?.().catch(() => {});
     } else {
+      setChromeHidden(false);
       if (document.fullscreenElement) {
         document.exitFullscreen?.().catch(() => {});
       }
@@ -274,6 +351,7 @@ export default function App() {
         const savedDockAnchor = await getMeta<DockAnchor>('toolDockAnchor');
         const savedStudioTheme = await getMeta<string>('studioTheme');
         const savedUiDark = await getMeta<boolean>('uiDark');
+        const savedSpreadView = await getMeta<boolean>('spreadView');
         const initialNb = activeList.find((n) => n.id === lastActiveId) ?? activeList[0];
         const status = await getStorageLocationStatus();
 
@@ -318,6 +396,9 @@ export default function App() {
         }
         if (typeof savedUiDark === 'boolean') {
           setUiDark(savedUiDark);
+        }
+        if (typeof savedSpreadView === 'boolean') {
+          setSpreadView(savedSpreadView);
         }
         setStorageStatus(status);
         setIsLoaded(true);
@@ -451,6 +532,7 @@ export default function App() {
     setActivePageId,
     isUserDrawingRef,
     zoom,
+    layoutKey: spreadView ? 'spread' : 'single',
   });
 
   useEffect(() => {
@@ -470,11 +552,24 @@ export default function App() {
       );
       if (drawing) {
         cancelPendingSaveTimers();
-      } else if (dirtyNotebookRef.current) {
-        scheduleAutoSave();
+        if (isFullscreen && autoHideChrome && !hasAnyPopoverOpen) {
+          clearFocusIdleTimer();
+          setChromeHidden(true);
+        }
+      } else {
+        if (dirtyNotebookRef.current) {
+          scheduleAutoSave();
+        }
       }
     },
-    [cancelPendingSaveTimers, scheduleAutoSave]
+    [
+      cancelPendingSaveTimers,
+      scheduleAutoSave,
+      isFullscreen,
+      autoHideChrome,
+      hasAnyPopoverOpen,
+      clearFocusIdleTimer,
+    ]
   );
 
   // Persist active notebook ID
@@ -566,6 +661,7 @@ export default function App() {
   const handleUndo = useCallback(() => {
     runHistoryUndo((targetNbId, targetPageId) => {
       setSelection(null);
+      setSelectedShapeId(null);
       setOpenTabIds((prev) => openTabInList(prev, targetNbId));
       setActiveNotebookId(targetNbId);
       if (targetPageId) {
@@ -577,6 +673,7 @@ export default function App() {
   const handleRedo = useCallback(() => {
     runHistoryRedo((targetNbId, targetPageId) => {
       setSelection(null);
+      setSelectedShapeId(null);
       setOpenTabIds((prev) => openTabInList(prev, targetNbId));
       setActiveNotebookId(targetNbId);
       if (targetPageId) {
@@ -587,11 +684,47 @@ export default function App() {
 
   const handleFitWidth = useCallback(() => {
     const vp = viewportRef.current;
-    const page = activeNotebook?.pages.find((p) => p.id === activePageId) ?? activeNotebook?.pages[0];
+    const pages = activeNotebook?.pages ?? [];
+    const page = pages.find((p) => p.id === activePageId) ?? pages[0];
     if (!vp || !page) return;
     const available = Math.max(320, vp.clientWidth - 64);
+    if (spreadView && vp.clientWidth >= 900) {
+      const idx = Math.max(0, pages.findIndex((p) => p.id === page.id));
+      const spreadStart = idx - (idx % 2);
+      const first = pages[spreadStart];
+      const second = pages[spreadStart + 1];
+      const targetWidth = second ? first.width + second.width + 16 : first.width;
+      setZoom(clamp(Number((available / targetWidth).toFixed(2)), 0.25, 4));
+      return;
+    }
     setZoom(clamp(Number((available / page.width).toFixed(2)), 0.25, 4));
-  }, [activeNotebook, activePageId]);
+  }, [activeNotebook, activePageId, spreadView]);
+
+  const handleToggleSpreadView = useCallback(() => {
+    setSpreadView((prev) => {
+      const next = !prev;
+      setMeta('spreadView', next).catch(() => {});
+      if (next) {
+        const vp = viewportRef.current;
+        const pages = activeNotebookRef.current?.pages ?? [];
+        const page = pages.find((p) => p.id === activePageIdRef.current) ?? pages[0];
+        if (vp && page && vp.clientWidth >= 900) {
+          const idx = Math.max(0, pages.findIndex((p) => p.id === page.id));
+          const spreadStart = idx - (idx % 2);
+          const first = pages[spreadStart];
+          const second = pages[spreadStart + 1];
+          const spreadW = second ? first.width + second.width + 16 : first.width;
+          const available = Math.max(320, vp.clientWidth - 64);
+          setZoom((currZoom) =>
+            spreadW * currZoom > available
+              ? clamp(Number((available / spreadW).toFixed(2)), 0.25, 4)
+              : currZoom
+          );
+        }
+      }
+      return next;
+    });
+  }, []);
 
   const handleSelectTool = useCallback((tool: ToolKind) => {
     setActiveTool(tool);
@@ -603,6 +736,14 @@ export default function App() {
     }
     if (tool !== 'lasso') {
       setSelection(null);
+    }
+    if (tool !== 'textSelect') {
+      selectedPdfTextRef.current = '';
+      setSelectedPdfText('');
+      window.getSelection()?.removeAllRanges();
+    }
+    if (tool !== 'pan') {
+      setSelectedShapeId(null);
     }
     if (tool !== 'lasso' && tool !== 'pan') {
       setSelectedImageId(null);
@@ -644,6 +785,7 @@ export default function App() {
       setPenOpacity(preset.opacity);
       setSelection(null);
       setSelectedImageId(null);
+      setSelectedShapeId(null);
       setSelectedTextId(null);
       setEditingTextId(null);
     },
@@ -704,6 +846,8 @@ export default function App() {
       const targetPage = activeNotebookRef.current?.pages.find((p) =>
         p.images.some((i) => i.id === selectedImageId)
       );
+      const targetImage = targetPage?.images.find((i) => i.id === selectedImageId);
+      if (targetImage?.locked) return;
       if (targetPage) {
         mutateActivePage(targetPage.id, (p) => ({
           ...p,
@@ -713,16 +857,39 @@ export default function App() {
       setSelectedImageId(null);
       return;
     }
+    if (selectedShapeId) {
+      const targetPage = activeNotebookRef.current?.pages.find((p) =>
+        p.strokes.some((s) => s.id === selectedShapeId && s.isShape)
+      );
+      const targetShape = targetPage?.strokes.find((s) => s.id === selectedShapeId);
+      if (targetShape?.locked) return;
+      if (targetPage && targetShape) {
+        mutateActivePage(targetPage.id, (p) => ({
+          ...p,
+          strokes: p.strokes.filter((s) => s.id !== selectedShapeId),
+        }));
+        setSelectedShapeId(null);
+      }
+      return;
+    }
     if (!selection) return;
     const sIds = new Set(selection.strokeIds);
     const iIds = new Set(selection.imageIds);
     mutateActivePage(selection.pageId, (p) => ({
       ...p,
-      strokes: p.strokes.filter((s) => !sIds.has(s.id)),
-      images: p.images.filter((i) => !iIds.has(i.id)),
+      strokes: p.strokes.filter((s) => !sIds.has(s.id) || Boolean(s.locked)),
+      images: p.images.filter((i) => !iIds.has(i.id) || Boolean(i.locked)),
     }));
     setSelection(null);
-  }, [selectedStickyNoteId, selectedTextId, editingTextId, selectedImageId, selection, mutateActivePage]);
+  }, [
+    selectedStickyNoteId,
+    selectedTextId,
+    editingTextId,
+    selectedImageId,
+    selectedShapeId,
+    selection,
+    mutateActivePage,
+  ]);
 
   const handleToggleRuler = useCallback(() => {
     setActiveRuler((prev) => {
@@ -749,7 +916,13 @@ export default function App() {
     const pid = activePageIdRef.current || nb?.pages[0]?.id;
     if (!pid) return;
     setActiveTool((curr) =>
-      curr === 'pan' || curr === 'shape' || curr === 'lasso' ? 'fountain' : curr
+      curr === 'pan' ||
+      curr === 'shape' ||
+      curr === 'lasso' ||
+      curr === 'textSelect' ||
+      curr === 'snapshot'
+        ? 'fountain'
+        : curr
     );
     setZoomBox({
       pageId: pid,
@@ -765,217 +938,7 @@ export default function App() {
     setZoomBox((prev) => (prev ? { ...prev, x, y } : null));
   }, []);
 
-  // Global keyboard shortcuts
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isEditingText =
-        target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
-      if (isEditingText) return;
-
-      if (e.code === 'Space' && !e.repeat) {
-        e.preventDefault();
-        setSpacePanning(true);
-        return;
-      }
-
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setGlobalSearchOpen((s) => !s);
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        handleRedo();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'c') {
-        const domSel = window.getSelection()?.toString();
-        if (!domSel && activeNotebook) {
-          if (selection) {
-            e.preventDefault();
-            copySelectionToClipboard();
-            return;
-          }
-          if (selectedTextId) {
-            const foundText = activeNotebook.pages
-              .flatMap((p) => p.texts ?? [])
-              .find((t) => t.id === selectedTextId);
-            if (foundText) {
-              e.preventDefault();
-              internalClipboardRef.current = { type: 'text', text: { ...foundText } };
-              setHasSelectionClipboard(false);
-              navigator.clipboard?.writeText(foundText.content).catch(() => {});
-              return;
-            }
-          } else if (selectedImageId) {
-            const foundImage = activeNotebook.pages
-              .flatMap((p) => p.images)
-              .find((im) => im.id === selectedImageId);
-            if (foundImage) {
-              e.preventDefault();
-              internalClipboardRef.current = { type: 'image', image: { ...foundImage } };
-              setHasSelectionClipboard(false);
-              return;
-            }
-          }
-        }
-      }
-      if (mod && e.key.toLowerCase() === 'x') {
-        const domSel = window.getSelection()?.toString();
-        if (!domSel && activeNotebook) {
-          if (selection) {
-            e.preventDefault();
-            cutSelectionToClipboard();
-            return;
-          }
-          if (selectedTextId && !editingTextId) {
-            const pageWithText = activeNotebook.pages.find((p) =>
-              (p.texts ?? []).some((t) => t.id === selectedTextId)
-            );
-            const foundText = pageWithText?.texts?.find((t) => t.id === selectedTextId);
-            if (pageWithText && foundText) {
-              e.preventDefault();
-              internalClipboardRef.current = { type: 'text', text: { ...foundText } };
-              setHasSelectionClipboard(false);
-              navigator.clipboard?.writeText(foundText.content).catch(() => {});
-              handleDeleteText(pageWithText.id, foundText.id);
-              return;
-            }
-          } else if (selectedImageId) {
-            const pageWithImage = activeNotebook.pages.find((p) =>
-              p.images.some((im) => im.id === selectedImageId)
-            );
-            const foundImage = pageWithImage?.images.find((im) => im.id === selectedImageId);
-            if (pageWithImage && foundImage) {
-              e.preventDefault();
-              internalClipboardRef.current = { type: 'image', image: { ...foundImage } };
-              setHasSelectionClipboard(false);
-              handleDeleteImage(pageWithImage.id, foundImage.id);
-              return;
-            }
-          }
-        }
-      }
-      if (mod && (e.key === '=' || e.key === '+')) {
-        e.preventDefault();
-        setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.25, 4));
-        return;
-      }
-      if (mod && e.key === '-') {
-        e.preventDefault();
-        setZoom((z) => clamp(Number((z - 0.15).toFixed(2)), 0.25, 4));
-        return;
-      }
-      if (mod && e.key === '0') {
-        e.preventDefault();
-        handleFitWidth();
-        return;
-      }
-
-      if (!mod && !e.altKey) {
-        if (e.key === 'Escape') {
-          if (globalSearchOpen) {
-            setGlobalSearchOpen(false);
-            return;
-          }
-          if (themePopoverOpen) {
-            setThemePopoverOpen(false);
-            return;
-          }
-          if (openDockPopover) {
-            setOpenDockPopover(null);
-            return;
-          }
-          if (drawerOpen) {
-            setDrawerOpen(false);
-            return;
-          }
-          if (gridOverviewOpen) {
-            setGridOverviewOpen(false);
-            return;
-          }
-          if (showShortcuts) {
-            setShowShortcuts(false);
-            return;
-          }
-          if (contextMenu) {
-            setContextMenu(null);
-            return;
-          }
-          if (quickPasteTarget) {
-            setQuickPasteTarget(null);
-            return;
-          }
-          if (pendingPdfFile) {
-            setPendingPdfFile(null);
-            return;
-          }
-        }
-        if (e.key === '?') {
-          e.preventDefault();
-          setShowShortcuts((s) => !s);
-          return;
-        }
-        const k = e.key.toLowerCase();
-        if (k === 'p') handleSelectTool('fountain');
-        else if (k === 'b') handleSelectTool('ballpoint');
-        else if (k === 'h') handleSelectTool('highlighter');
-        else if (k === 's') handleSelectTool('shape');
-        else if (k === 'e') handleSelectTool('eraser');
-        else if (k === 'l') handleSelectTool('lasso');
-        else if (k === 'v') handleSelectTool('pan');
-        else if (k === 'r') handleToggleRuler();
-        else if (k === 'm') handleToggleZoomBox();
-        else if (k === 'f') handleToggleFullscreen();
-        else if (k === 'g') setGridOverviewOpen((g) => !g);
-        else if (e.key === 'Delete' || e.key === 'Backspace') {
-          handleDeleteSelection();
-        }
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') setSpacePanning(false);
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [
-    handleUndo,
-    handleRedo,
-    handleFitWidth,
-    handleSelectTool,
-    handleToggleRuler,
-    handleToggleZoomBox,
-    handleToggleFullscreen,
-    handleDeleteSelection,
-    globalSearchOpen,
-    pendingPdfFile,
-    showShortcuts,
-    gridOverviewOpen,
-    themePopoverOpen,
-    openDockPopover,
-    drawerOpen,
-    contextMenu,
-    quickPasteTarget,
-    activeNotebook,
-    selectedTextId,
-    selectedImageId,
-  ]);
-
-  // Ctrl + Scroll zoom
+  // Ctrl + Scroll zoom & focus scroll auto-hide
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -986,9 +949,19 @@ export default function App() {
         setZoom((z) => clamp(Number((z + delta).toFixed(2)), 0.25, 4));
       }
     };
+    const onScroll = () => {
+      if (isFullscreen && autoHideChrome && !hasAnyPopoverOpen && !chromeHidden) {
+        clearFocusIdleTimer();
+        setChromeHidden(true);
+      }
+    };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [isLoaded]);
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('scroll', onScroll);
+    };
+  }, [isLoaded, isFullscreen, autoHideChrome, hasAnyPopoverOpen, chromeHidden, clearFocusIdleTimer]);
 
   // Stroke handlers (lightweight page-delta undo history)
   const handleCommitStroke = useCallback(
@@ -1372,6 +1345,7 @@ export default function App() {
           }));
           setActiveTool('pan');
           setSelectedImageId(imgId);
+          setSelectedShapeId(null);
           setSelectedTextId(null);
         };
         el.src = dataUrl;
@@ -1425,6 +1399,7 @@ export default function App() {
         }),
       }));
       setSelectedImageId(null);
+      setSelectedShapeId(null);
       setSelection(null);
       setSelectedTextId(txtId);
       setEditingTextId(options?.startEdit ? txtId : null);
@@ -1450,12 +1425,13 @@ export default function App() {
               : clamp(img.y + 28, 16, p.height - img.height - 16);
           return {
             ...p,
-            images: [...p.images, { ...img, id: imgId, x, y, zIndex: maxZ + 1 }],
+            images: [...p.images, { ...img, id: imgId, x, y, locked: false, zIndex: maxZ + 1 }],
           };
         }),
       }));
       setActiveTool('pan');
       setSelectedImageId(imgId);
+      setSelectedShapeId(null);
       setSelectedTextId(null);
     },
     [mutateActiveNotebook]
@@ -1568,6 +1544,7 @@ export default function App() {
       });
       setActiveTool('pan');
       setSelectedImageId(null);
+      setSelectedShapeId(null);
       setSelectedTextId(null);
       setEditingTextId(null);
       setSelectedStickyNoteId(stickyId);
@@ -1639,13 +1616,21 @@ export default function App() {
   );
 
   const copyTextToClipboard = useCallback((txt: PageText) => {
-    internalClipboardRef.current = { type: 'text', text: { ...txt } };
+    internalClipboardRef.current = {
+      type: 'text',
+      text: { ...txt },
+      blurCountAtCopy: blurCountRef.current,
+    };
     setHasSelectionClipboard(false);
     navigator.clipboard?.writeText(txt.content).catch(() => {});
   }, []);
 
   const copyImageToClipboard = useCallback((img: PageImage) => {
-    internalClipboardRef.current = { type: 'image', image: { ...img } };
+    internalClipboardRef.current = {
+      type: 'image',
+      image: { ...img },
+      blurCountAtCopy: blurCountRef.current,
+    };
     setHasSelectionClipboard(false);
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
       fetch(img.dataUrl)
@@ -1660,6 +1645,135 @@ export default function App() {
         .catch(() => {});
     }
   }, []);
+
+  // Track active PDF text selection when Text Select mode is active
+  useEffect(() => {
+    if (activeTool !== 'textSelect') return;
+    const syncSelection = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        selectedPdfTextRef.current = '';
+        setSelectedPdfText('');
+        return;
+      }
+      const anchorEl =
+        sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
+      if (!anchorEl?.closest('.lekhan-pdf-text-layer')) {
+        return;
+      }
+      const normalized = normalizeSelectedPdfText(sel.toString());
+      selectedPdfTextRef.current = normalized;
+      setSelectedPdfText(normalized);
+    };
+    document.addEventListener('selectionchange', syncSelection);
+    return () => document.removeEventListener('selectionchange', syncSelection);
+  }, [activeTool]);
+
+  const handleCopySelectedPdfText = useCallback(async () => {
+    const liveSel = window.getSelection()?.toString() ?? '';
+    const normalized = normalizeSelectedPdfText(liveSel) || selectedPdfTextRef.current;
+    if (!normalized) return;
+
+    internalClipboardRef.current = {
+      type: 'text',
+      text: {
+        id: 'clip-pdf-text',
+        content: normalized,
+        x: 84,
+        y: 140,
+        width: clamp(Math.max(240, Math.min(440, normalized.length * 8.5 + 44)), 220, 440),
+        fontSize: 15,
+        color: '#0f172a',
+        cardStyle: 'tinted',
+        zIndex: 25,
+      },
+      blurCountAtCopy: blurCountRef.current,
+      adaptThemeColor: true,
+    };
+    setHasSelectionClipboard(false);
+
+    try {
+      await navigator.clipboard?.writeText(normalized);
+    } catch {
+      // Internal clipboard still works seamlessly across Lekhan tabs
+    }
+
+    setClipboardNotice({
+      message: 'Copied PDF text to clipboard',
+      detail: `${normalized.length} chars · Ctrl+V to paste`,
+    });
+  }, []);
+
+  const handleCaptureSnapshot = useCallback(
+    async (pageId: string, cropRect?: SnapshotCropRect) => {
+      const nb = activeNotebookRef.current;
+      const page = nb?.pages.find((p) => p.id === pageId);
+      if (!page) return;
+
+      try {
+        const result = await captureAnnotatedPageSnapshot({
+          page,
+          cropRect,
+          desiredDensity: 2,
+          renderPdfBackground: renderPdfPageToCanvas,
+        });
+
+        const maxDisplayW = 460;
+        const scaleDown =
+          result.logicalWidth > maxDisplayW ? maxDisplayW / result.logicalWidth : 1;
+        const displayW = Math.max(48, Math.round(result.logicalWidth * scaleDown));
+        const displayH = Math.max(48, Math.round(result.logicalHeight * scaleDown));
+
+        const snapshotImg: PageImage = {
+          id: `clip-snap-${Date.now().toString(36)}`,
+          dataUrl: result.dataUrl,
+          x: 80,
+          y: 120,
+          width: displayW,
+          height: displayH,
+          naturalWidth: result.width,
+          naturalHeight: result.height,
+          rotation: 0,
+          aspectLocked: true,
+          zIndex: 1,
+        };
+
+        internalClipboardRef.current = {
+          type: 'image',
+          image: snapshotImg,
+          blurCountAtCopy: blurCountRef.current,
+        };
+        setHasSelectionClipboard(false);
+
+        if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+          try {
+            await navigator.clipboard.write([
+              new ClipboardItem({ 'image/png': result.blob }),
+            ]);
+          } catch {
+            // Internal clipboard still enables Ctrl+V paste into any Lekhan tab
+          }
+        }
+
+        setClipboardNotice({
+          message: cropRect ? 'Snapshot copied to clipboard' : 'Full page snapshot copied',
+          detail: `${result.logicalWidth} × ${result.logicalHeight} px · Ctrl+V to paste`,
+          previewDataUrl: result.dataUrl,
+        });
+      } catch (err) {
+        setImportNotice(err instanceof Error ? err.message : 'Unable to capture snapshot.');
+      }
+    },
+    []
+  );
+
+  const handleCaptureFullPageSnapshot = useCallback(() => {
+    const nb = activeNotebookRef.current;
+    const pid = activePageIdRef.current || nb?.pages[0]?.id;
+    if (pid) {
+      void handleCaptureSnapshot(pid);
+    }
+  }, [handleCaptureSnapshot]);
 
   const copySelectionToClipboard = useCallback(() => {
     if (!selection || !activeNotebook) return false;
@@ -1723,6 +1837,7 @@ export default function App() {
       }));
 
       setSelectedImageId(null);
+      setSelectedShapeId(null);
       setSelectedTextId(null);
       setEditingTextId(null);
       setActiveTool('lasso');
@@ -1741,12 +1856,35 @@ export default function App() {
     [pasteLassoPayloadToPage]
   );
 
+  const pasteInternalClipboardEntry = useCallback(
+    (
+      clip: NonNullable<typeof internalClipboardRef.current>,
+      pageId: string,
+      dropX?: number,
+      dropY?: number
+    ) => {
+      if (clip.type === 'text') {
+        insertTextToPage(pageId, clip.text.content, dropX, dropY, {
+          cardStyle: clip.text.cardStyle,
+          width: clip.text.width,
+          fontSize: clip.text.fontSize,
+          color: clip.adaptThemeColor ? undefined : clip.text.color,
+        });
+      } else if (clip.type === 'image') {
+        pasteClonedImageToPage(pageId, clip.image, dropX, dropY);
+      } else if (clip.type === 'selection') {
+        pasteLassoPayloadToPage(pageId, clip.payload, dropX, dropY);
+      }
+    },
+    [insertTextToPage, pasteClonedImageToPage, pasteLassoPayloadToPage]
+  );
+
   const handlePasteFromContextMenu = useCallback(
     async (menu: ContextMenuState) => {
       const { pageId, pageX, pageY } = menu;
       const clip = internalClipboardRef.current;
-      if (clip?.type === 'selection' && clip.blurCountAtCopy === blurCountRef.current) {
-        pasteLassoPayloadToPage(pageId, clip.payload, pageX, pageY);
+      if (clip && clip.blurCountAtCopy === blurCountRef.current) {
+        pasteInternalClipboardEntry(clip, pageId, pageX, pageY);
         return;
       }
 
@@ -1792,19 +1930,7 @@ export default function App() {
       }
 
       if (!handled && internalClipboardRef.current) {
-        const fallbackClip = internalClipboardRef.current;
-        if (fallbackClip.type === 'text') {
-          insertTextToPage(pageId, fallbackClip.text.content, pageX, pageY, {
-            cardStyle: fallbackClip.text.cardStyle,
-            width: fallbackClip.text.width,
-            fontSize: fallbackClip.text.fontSize,
-            color: fallbackClip.text.color,
-          });
-        } else if (fallbackClip.type === 'image') {
-          pasteClonedImageToPage(pageId, fallbackClip.image, pageX, pageY);
-        } else if (fallbackClip.type === 'selection') {
-          pasteLassoPayloadToPage(pageId, fallbackClip.payload, pageX, pageY);
-        }
+        pasteInternalClipboardEntry(internalClipboardRef.current, pageId, pageX, pageY);
         handled = true;
       }
 
@@ -1812,7 +1938,7 @@ export default function App() {
         setQuickPasteTarget({ pageId, x: pageX, y: pageY });
       }
     },
-    [insertImageFileToPage, insertTextToPage, pasteClonedImageToPage, pasteLassoPayloadToPage]
+    [insertImageFileToPage, insertTextToPage, pasteInternalClipboardEntry]
   );
 
   // Global Ctrl+V / Cmd+V paste for both images and copied PDF/web text into active page
@@ -1829,9 +1955,9 @@ export default function App() {
         lastHoverPointRef.current?.pageId === targetPageId ? lastHoverPointRef.current : undefined;
 
       const clip = internalClipboardRef.current;
-      if (clip?.type === 'selection' && clip.blurCountAtCopy === blurCountRef.current) {
+      if (clip && clip.blurCountAtCopy === blurCountRef.current) {
         e.preventDefault();
-        pasteLassoPayloadToPage(targetPageId, clip.payload, hoverPt?.x, hoverPt?.y);
+        pasteInternalClipboardEntry(clip, targetPageId, hoverPt?.x, hoverPt?.y);
         return;
       }
 
@@ -1858,19 +1984,12 @@ export default function App() {
 
       if (internalClipboardRef.current) {
         e.preventDefault();
-        const fallbackClip = internalClipboardRef.current;
-        if (fallbackClip.type === 'text') {
-          insertTextToPage(targetPageId, fallbackClip.text.content, hoverPt?.x, hoverPt?.y, {
-            cardStyle: fallbackClip.text.cardStyle,
-            width: fallbackClip.text.width,
-            fontSize: fallbackClip.text.fontSize,
-            color: fallbackClip.text.color,
-          });
-        } else if (fallbackClip.type === 'image') {
-          pasteClonedImageToPage(targetPageId, fallbackClip.image, hoverPt?.x, hoverPt?.y);
-        } else if (fallbackClip.type === 'selection') {
-          pasteLassoPayloadToPage(targetPageId, fallbackClip.payload, hoverPt?.x, hoverPt?.y);
-        }
+        pasteInternalClipboardEntry(
+          internalClipboardRef.current,
+          targetPageId,
+          hoverPt?.x,
+          hoverPt?.y
+        );
       }
     };
 
@@ -1881,8 +2000,7 @@ export default function App() {
     activePageId,
     insertImageFileToPage,
     insertTextToPage,
-    pasteClonedImageToPage,
-    pasteLassoPayloadToPage,
+    pasteInternalClipboardEntry,
   ]);
 
   const handleUpdateImage = useCallback(
@@ -1926,6 +2044,9 @@ export default function App() {
 
   const handleDeleteImage = useCallback(
     (pageId: string, imageId: string) => {
+      const targetPage = activeNotebookRef.current?.pages.find((p) => p.id === pageId);
+      const targetImg = targetPage?.images.find((i) => i.id === imageId);
+      if (targetImg?.locked) return;
       mutateActivePage(pageId, (p) => ({
         ...p,
         images: p.images.filter((i) => i.id !== imageId),
@@ -1934,6 +2055,399 @@ export default function App() {
     },
     [mutateActivePage, selectedImageId]
   );
+
+  const handleUpdateShape = useCallback(
+    (pageId: string, strokeId: string, patch: Partial<Stroke>, commit = false) => {
+      if (!transformPageSnapshotRef.current && !commit && activeNotebookRef.current) {
+        transformPageSnapshotRef.current =
+          activeNotebookRef.current.pages.find((p) => p.id === pageId) ?? null;
+      }
+      const patchKeys = Object.keys(patch);
+      if (patchKeys.length > 0) {
+        const onlyLockToggle = patchKeys.length === 1 && 'locked' in patch;
+        setNotebooks((prev) =>
+          prev.map((nb) => {
+            if (nb.id !== activeNotebookId) return nb;
+            return {
+              ...nb,
+              updatedAt: Date.now(),
+              pages: nb.pages.map((p) =>
+                p.id === pageId
+                  ? {
+                      ...p,
+                      strokes: p.strokes.map((s) => {
+                        if (s.id !== strokeId) return s;
+                        if (s.locked && !onlyLockToggle) return s;
+                        return { ...s, ...patch };
+                      }),
+                    }
+                  : p
+              ),
+            };
+          })
+        );
+      }
+      if (commit && transformPageSnapshotRef.current) {
+        const beforePage = transformPageSnapshotRef.current;
+        transformPageSnapshotRef.current = null;
+        const afterPage = notebooksRef.current
+          .find((n) => n.id === activeNotebookId)
+          ?.pages.find((p) => p.id === pageId);
+        if (afterPage) {
+          pushPageDelta(activeNotebookId, beforePage, afterPage);
+        }
+      }
+    },
+    [activeNotebookId, pushPageDelta]
+  );
+
+  const handleDeleteShape = useCallback(
+    (pageId: string, strokeId: string) => {
+      const targetPage = activeNotebookRef.current?.pages.find((p) => p.id === pageId);
+      const targetShape = targetPage?.strokes.find((s) => s.id === strokeId);
+      if (targetShape?.locked) return;
+      mutateActivePage(pageId, (p) => ({
+        ...p,
+        strokes: p.strokes.filter((s) => s.id !== strokeId),
+      }));
+      if (selectedShapeId === strokeId) setSelectedShapeId(null);
+    },
+    [mutateActivePage, selectedShapeId]
+  );
+
+  const handleDuplicateShape = useCallback(
+    (pageId: string, strokeId: string) => {
+      const id = `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      mutateActivePage(pageId, (p) => {
+        const orig = p.strokes.find((s) => s.id === strokeId);
+        if (!orig) return p;
+        const shifted = translateStroke(orig, 24, 24);
+        return {
+          ...p,
+          strokes: [
+            ...p.strokes,
+            {
+              ...shifted,
+              id,
+              locked: false,
+              createdAt: Date.now(),
+            },
+          ],
+        };
+      });
+      setSelectedShapeId(id);
+    },
+    [mutateActivePage]
+  );
+
+  const handleReorderShape = useCallback(
+    (pageId: string, strokeId: string, dir: 'forward' | 'backward') => {
+      mutateActivePage(pageId, (p) => {
+        const idx = p.strokes.findIndex((s) => s.id === strokeId);
+        if (idx === -1 || p.strokes[idx]?.locked) return p;
+        const swapIdx = dir === 'forward' ? idx + 1 : idx - 1;
+        if (swapIdx < 0 || swapIdx >= p.strokes.length) return p;
+        const next = [...p.strokes];
+        const tmp = next[idx];
+        next[idx] = next[swapIdx];
+        next[swapIdx] = tmp;
+        return {
+          ...p,
+          strokes: next,
+        };
+      });
+    },
+    [mutateActivePage]
+  );
+
+  // Global keyboard shortcuts & normalized PDF text copy hook
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
+      if (isEditingText) return;
+
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        setSpacePanning(true);
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setGlobalSearchOpen((s) => !s);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'c') {
+        const domSel = window.getSelection()?.toString();
+        if (domSel && activeTool === 'textSelect') {
+          const normalized = normalizeSelectedPdfText(domSel);
+          if (normalized) {
+            internalClipboardRef.current = {
+              type: 'text',
+              text: {
+                id: 'clip-pdf-text',
+                content: normalized,
+                x: 84,
+                y: 140,
+                width: clamp(Math.max(240, Math.min(440, normalized.length * 8.5 + 44)), 220, 440),
+                fontSize: 15,
+                color: '#0f172a',
+                cardStyle: 'tinted',
+                zIndex: 25,
+              },
+              blurCountAtCopy: blurCountRef.current,
+              adaptThemeColor: true,
+            };
+            setHasSelectionClipboard(false);
+            setClipboardNotice({
+              message: 'Copied PDF text to clipboard',
+              detail: `${normalized.length} chars · Ctrl+V to paste`,
+            });
+          }
+          return;
+        }
+        if (!domSel && activeNotebook) {
+          if (selection) {
+            e.preventDefault();
+            copySelectionToClipboard();
+            return;
+          }
+          if (selectedTextId) {
+            const foundText = activeNotebook.pages
+              .flatMap((p) => p.texts ?? [])
+              .find((t) => t.id === selectedTextId);
+            if (foundText) {
+              e.preventDefault();
+              internalClipboardRef.current = {
+                type: 'text',
+                text: { ...foundText },
+                blurCountAtCopy: blurCountRef.current,
+              };
+              setHasSelectionClipboard(false);
+              navigator.clipboard?.writeText(foundText.content).catch(() => {});
+              return;
+            }
+          } else if (selectedImageId) {
+            const foundImage = activeNotebook.pages
+              .flatMap((p) => p.images)
+              .find((im) => im.id === selectedImageId);
+            if (foundImage) {
+              e.preventDefault();
+              internalClipboardRef.current = {
+                type: 'image',
+                image: { ...foundImage },
+                blurCountAtCopy: blurCountRef.current,
+              };
+              setHasSelectionClipboard(false);
+              return;
+            }
+          }
+        }
+      }
+      if (mod && e.key.toLowerCase() === 'x') {
+        const domSel = window.getSelection()?.toString();
+        if (!domSel && activeNotebook) {
+          if (selection) {
+            e.preventDefault();
+            cutSelectionToClipboard();
+            return;
+          }
+          if (selectedTextId && !editingTextId) {
+            const pageWithText = activeNotebook.pages.find((p) =>
+              (p.texts ?? []).some((t) => t.id === selectedTextId)
+            );
+            const foundText = pageWithText?.texts?.find((t) => t.id === selectedTextId);
+            if (pageWithText && foundText) {
+              e.preventDefault();
+              internalClipboardRef.current = {
+                type: 'text',
+                text: { ...foundText },
+                blurCountAtCopy: blurCountRef.current,
+              };
+              setHasSelectionClipboard(false);
+              navigator.clipboard?.writeText(foundText.content).catch(() => {});
+              handleDeleteText(pageWithText.id, foundText.id);
+              return;
+            }
+          } else if (selectedImageId) {
+            const pageWithImage = activeNotebook.pages.find((p) =>
+              p.images.some((im) => im.id === selectedImageId)
+            );
+            const foundImage = pageWithImage?.images.find((im) => im.id === selectedImageId);
+            if (pageWithImage && foundImage && !foundImage.locked) {
+              e.preventDefault();
+              internalClipboardRef.current = {
+                type: 'image',
+                image: { ...foundImage },
+                blurCountAtCopy: blurCountRef.current,
+              };
+              setHasSelectionClipboard(false);
+              handleDeleteImage(pageWithImage.id, foundImage.id);
+              return;
+            }
+          }
+        }
+      }
+      if (mod && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.25, 4));
+        return;
+      }
+      if (mod && e.key === '-') {
+        e.preventDefault();
+        setZoom((z) => clamp(Number((z - 0.15).toFixed(2)), 0.25, 4));
+        return;
+      }
+      if (mod && e.key === '0') {
+        e.preventDefault();
+        handleFitWidth();
+        return;
+      }
+
+      if (!mod && !e.altKey) {
+        if (e.key === 'Escape') {
+          if (globalSearchOpen) {
+            setGlobalSearchOpen(false);
+            return;
+          }
+          if (pageStyleOpen) {
+            setPageStyleOpen(false);
+            return;
+          }
+          if (pomodoroOpen) {
+            setPomodoroOpen(false);
+            return;
+          }
+          if (themePopoverOpen) {
+            setThemePopoverOpen(false);
+            return;
+          }
+          if (openDockPopover) {
+            setOpenDockPopover(null);
+            return;
+          }
+          if (drawerOpen) {
+            setDrawerOpen(false);
+            return;
+          }
+          if (gridOverviewOpen) {
+            setGridOverviewOpen(false);
+            return;
+          }
+          if (showShortcuts) {
+            setShowShortcuts(false);
+            return;
+          }
+          if (contextMenu) {
+            setContextMenu(null);
+            return;
+          }
+          if (quickPasteTarget) {
+            setQuickPasteTarget(null);
+            return;
+          }
+          if (pendingPdfFile) {
+            setPendingPdfFile(null);
+            return;
+          }
+        }
+        if (e.key === '?') {
+          e.preventDefault();
+          setShowShortcuts((s) => !s);
+          return;
+        }
+        const k = e.key.toLowerCase();
+        if (k === 'p') handleSelectTool('fountain');
+        else if (k === 'b') handleSelectTool('ballpoint');
+        else if (k === 'h') handleSelectTool('highlighter');
+        else if (k === 's') handleSelectTool('shape');
+        else if (k === 'e') handleSelectTool('eraser');
+        else if (k === 'l') handleSelectTool('lasso');
+        else if (k === 'v') handleSelectTool('pan');
+        else if (k === 't') handleSelectTool('textSelect');
+        else if (k === 'c') handleSelectTool('snapshot');
+        else if (k === 'r') handleToggleRuler();
+        else if (k === 'm') handleToggleZoomBox();
+        else if (k === 'd') handleToggleSpreadView();
+        else if (k === 'f') handleToggleFullscreen();
+        else if (k === 'g') setGridOverviewOpen((g) => !g);
+        else if (e.key === 'Delete' || e.key === 'Backspace') {
+          handleDeleteSelection();
+        }
+      }
+    };
+
+    const onCopy = (e: ClipboardEvent) => {
+      if (activeTool !== 'textSelect') return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return;
+      const anchorEl =
+        sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
+      if (!anchorEl?.closest('.lekhan-pdf-text-layer')) return;
+      const normalized = normalizeSelectedPdfText(sel.toString());
+      if (!normalized) return;
+      e.preventDefault();
+      e.clipboardData?.setData('text/plain', normalized);
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePanning(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('copy', onCopy);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('copy', onCopy);
+    };
+  }, [
+    handleUndo,
+    handleRedo,
+    handleFitWidth,
+    handleSelectTool,
+    handleToggleRuler,
+    handleToggleZoomBox,
+    handleToggleSpreadView,
+    handleToggleFullscreen,
+    handleDeleteSelection,
+    globalSearchOpen,
+    pendingPdfFile,
+    showShortcuts,
+    gridOverviewOpen,
+    themePopoverOpen,
+    pageStyleOpen,
+    pomodoroOpen,
+    openDockPopover,
+    drawerOpen,
+    contextMenu,
+    quickPasteTarget,
+    activeNotebook,
+    activeTool,
+    selectedTextId,
+    selectedImageId,
+    selection,
+    editingTextId,
+    copySelectionToClipboard,
+    cutSelectionToClipboard,
+    handleDeleteText,
+    handleDeleteImage,
+  ]);
 
   const handleDuplicateImage = useCallback(
     (pageId: string, imageId: string) => {
@@ -2002,6 +2516,8 @@ export default function App() {
       template: refPage?.template ?? nb.defaultTemplate,
       theme: refPage?.theme ?? nb.defaultTheme,
       customBgColor: refPage?.customBgColor ?? nb.defaultCustomBgColor,
+      lineSpacingPx: refPage?.lineSpacingPx ?? nb.defaultLineSpacingPx,
+      marginLeftPx: refPage?.marginLeftPx ?? nb.defaultMarginLeftPx,
       strokes: [],
       images: [],
     };
@@ -2133,6 +2649,46 @@ export default function App() {
     [mutateActiveNotebook]
   );
 
+  const handleChangeLineSpacing = useCallback(
+    (spacingPx: number | undefined) => {
+      const normalized = spacingPx === undefined ? undefined : clampSpacingPx(spacingPx);
+      const global = applyTemplateGloballyRef.current;
+      const curPageId = activePageIdRef.current;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        defaultLineSpacingPx: global ? normalized : nb.defaultLineSpacingPx,
+        pages: nb.pages.map((p) =>
+          p.pdfRef
+            ? p
+            : global || p.id === curPageId
+              ? { ...p, lineSpacingPx: normalized }
+              : p
+        ),
+      }));
+    },
+    [mutateActiveNotebook]
+  );
+
+  const handleChangeMarginLeft = useCallback(
+    (marginPx: number | undefined) => {
+      const normalized = marginPx === undefined ? undefined : clampMarginPx(marginPx);
+      const global = applyTemplateGloballyRef.current;
+      const curPageId = activePageIdRef.current;
+      mutateActiveNotebook((nb) => ({
+        ...nb,
+        defaultMarginLeftPx: global ? normalized : nb.defaultMarginLeftPx,
+        pages: nb.pages.map((p) =>
+          p.pdfRef
+            ? p
+            : global || p.id === curPageId
+              ? { ...p, marginLeftPx: normalized }
+              : p
+        ),
+      }));
+    },
+    [mutateActiveNotebook]
+  );
+
   // Tab Switching & Notebook Library, PDF import/export, .note backup, Trash
   const handleSwitchToNotebook = useCallback(
     (id: string, targetPageId?: string) => {
@@ -2148,6 +2704,7 @@ export default function App() {
       setActivePageId(nextPid);
       setSelection(null);
       setSelectedImageId(null);
+      setSelectedShapeId(null);
       setSelectedTextId(null);
       setSelectedStickyNoteId(null);
       setEditingTextId(null);
@@ -2385,6 +2942,7 @@ export default function App() {
         clearHistory();
         setSelection(null);
         setSelectedImageId(null);
+        setSelectedShapeId(null);
         setActiveTool('fountain');
         scrollPageIntoView(firstPageId, 60);
       } else {
@@ -2395,6 +2953,7 @@ export default function App() {
         setActivePageId(firstPageId);
         setSelection(null);
         setSelectedImageId(null);
+        setSelectedShapeId(null);
         setActiveTool('fountain');
         scrollPageIntoView(firstPageId, 80);
       }
@@ -2529,12 +3088,16 @@ export default function App() {
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     setOpenDockPopover(null);
     setThemePopoverOpen(false);
+    setPageStyleOpen(false);
+    setPomodoroOpen(false);
     if (!spacePanning && activeTool !== 'pan' && e.button !== 1) return;
     const vp = viewportRef.current;
     if (!vp) return;
-    // Allow clicking images or sticky notes inside pan mode without hijacking
+    // Allow clicking images, shapes, text boxes, or sticky notes inside pan mode without hijacking
     if (
       (e.target as HTMLElement).closest('[data-testid^="page-image-"]') ||
+      (e.target as HTMLElement).closest('[data-testid^="shape-selection-"]') ||
+      (e.target as HTMLElement).closest('[data-testid^="page-text-"]') ||
       (e.target as HTMLElement).closest('[data-testid^="sticky-note-"]')
     ) {
       return;
@@ -2561,9 +3124,20 @@ export default function App() {
 
   const handleClearSelection = useCallback(() => setSelection(null), []);
 
+  const handleSelectShapeFromCanvas = useCallback((id: string | null) => {
+    setSelectedShapeId(id);
+    if (id) {
+      setSelectedImageId(null);
+      setSelectedTextId(null);
+      setSelectedStickyNoteId(null);
+      setEditingTextId(null);
+    }
+  }, []);
+
   const handleSelectImageFromCanvas = useCallback((id: string | null) => {
     setSelectedImageId(id);
     if (id) {
+      setSelectedShapeId(null);
       setSelectedTextId(null);
       setSelectedStickyNoteId(null);
       setEditingTextId(null);
@@ -2574,6 +3148,7 @@ export default function App() {
     setSelectedTextId(id);
     if (id) {
       setSelectedImageId(null);
+      setSelectedShapeId(null);
       setSelectedStickyNoteId(null);
     }
   }, []);
@@ -2582,6 +3157,7 @@ export default function App() {
     setSelectedStickyNoteId(id);
     if (id) {
       setSelectedImageId(null);
+      setSelectedShapeId(null);
       setSelectedTextId(null);
       setEditingTextId(null);
     }
@@ -2628,6 +3204,8 @@ export default function App() {
   const handleToggleSidebar = useCallback(() => setSidebarOpen((o) => !o), []);
   const handleToggleGridOverview = useCallback(() => {
     setThemePopoverOpen(false);
+    setPageStyleOpen(false);
+    setPomodoroOpen(false);
     setGridOverviewOpen((g) => !g);
   }, []);
   const handleCloseGridOverview = useCallback(() => setGridOverviewOpen(false), []);
@@ -2648,6 +3226,8 @@ export default function App() {
   );
   const handleOpenDrawer = useCallback(() => {
     setThemePopoverOpen(false);
+    setPageStyleOpen(false);
+    setPomodoroOpen(false);
     setDrawerOpen(true);
   }, []);
   const handleToggleUiDark = useCallback(() => {
@@ -2667,11 +3247,33 @@ export default function App() {
   }, []);
   const handleToggleThemePopover = useCallback(() => {
     setOpenDockPopover(null);
+    setPageStyleOpen(false);
+    setPomodoroOpen(false);
     setThemePopoverOpen((o) => !o);
   }, []);
   const handleCloseThemePopover = useCallback(() => setThemePopoverOpen(false), []);
+  const handleTogglePageStylePopover = useCallback(() => {
+    setOpenDockPopover(null);
+    setThemePopoverOpen(false);
+    setPomodoroOpen(false);
+    setPageStyleOpen((o) => !o);
+  }, []);
+  const handleClosePageStylePopover = useCallback(() => setPageStyleOpen(false), []);
+  const handleTogglePomodoroPopover = useCallback(() => {
+    setOpenDockPopover(null);
+    setThemePopoverOpen(false);
+    setPageStyleOpen(false);
+    setPomodoroOpen((o) => !o);
+  }, []);
+  const handleClosePomodoroPopover = useCallback(() => setPomodoroOpen(false), []);
+  const handleToggleAutoHideChrome = useCallback(() => {
+    setAutoHideChrome((v) => !v);
+    setChromeHidden(false);
+  }, []);
   const handleToggleShortcuts = useCallback(() => {
     setThemePopoverOpen(false);
+    setPageStyleOpen(false);
+    setPomodoroOpen(false);
     setShowShortcuts((s) => !s);
   }, []);
   const handleZoomIn = useCallback(
@@ -2728,6 +3330,8 @@ export default function App() {
   const handleCloseDockPopover = useCallback(() => {
     setOpenDockPopover(null);
     setThemePopoverOpen(false);
+    setPageStyleOpen(false);
+    setPomodoroOpen(false);
   }, []);
   const pwaButtonNode = useMemo(() => <PWAInstallButton />, []);
 
@@ -2779,6 +3383,93 @@ export default function App() {
     ? activeNotebook.pages.find((p) => p.id === contextMenu.pageId) ?? null
     : null;
 
+  const activePage = activeNotebook.pages[activePageIdx];
+  const spreadGroups = spreadView ? pairPagesIntoSpreads(activeNotebook.pages) : null;
+
+  const renderPageNode = (page: NotePage, idx: number, wrapperClass: string) => (
+    <div
+      key={page.id}
+      data-page-wrapper=""
+      data-page-id={page.id}
+      ref={(el) => {
+        pageRefs.current[page.id] = el;
+      }}
+      className={wrapperClass}
+    >
+      <PageCanvas
+        page={page}
+        pageNumber={idx + 1}
+        isActivePage={page.id === activePageId}
+        isNearViewport={isPageNearViewport({
+          pageId: page.id,
+          pageIndex: idx,
+          activePageIndex: activePageIdx,
+          nearPageIds,
+          hasIntersectionObserver: typeof IntersectionObserver !== 'undefined',
+        })}
+        zoom={zoom}
+        settledZoom={settledZoom}
+        activeTool={activeTool}
+        activeShapeKind={activeShapeKind}
+        penColor={penColor}
+        penWidthMm={penWidthMm}
+        penOpacity={penOpacity}
+        shapeSnapEnabled={shapeSnapEnabled}
+        eraserMode={eraserMode}
+        eraserSizePx={eraserSizePx}
+        eraserHighlighterOnly={eraserHighlighterOnly}
+        spacePanning={spacePanning}
+        selectedImageId={selectedImageId}
+        selectedShapeId={selectedShapeId}
+        selectedTextId={selectedTextId}
+        selectedStickyNoteId={selectedStickyNoteId}
+        editingTextId={editingTextId}
+        selection={selection}
+        activeRuler={activeRuler}
+        zoomBox={zoomBox}
+        onActivatePage={setActivePageId}
+        onCanvasPointerDown={handleCloseDockPopover}
+        onDrawingStateChange={handleDrawingStateChange}
+        onCommitStroke={handleCommitStroke}
+        onEraseAt={handleEraseAt}
+        onEndEraseBatch={handleEndEraseBatch}
+        onCompleteLasso={handleCompleteLasso}
+        onClearSelection={handleClearSelection}
+        onSelectShape={handleSelectShapeFromCanvas}
+        onUpdateShape={handleUpdateShape}
+        onDeleteShape={handleDeleteShape}
+        onDuplicateShape={handleDuplicateShape}
+        onReorderShape={handleReorderShape}
+        onSelectImage={handleSelectImageFromCanvas}
+        onUpdateImage={handleUpdateImage}
+        onDeleteImage={handleDeleteImage}
+        onDuplicateImage={handleDuplicateImage}
+        onReorderImage={handleReorderImage}
+        onSelectText={handleSelectTextFromCanvas}
+        onStartEditText={handleStartEditTextFromCanvas}
+        onStopEditText={handleStopEditTextFromCanvas}
+        onUpdateText={handleUpdateText}
+        onDeleteText={handleDeleteText}
+        onDuplicateText={handleDuplicateText}
+        onSelectStickyNote={handleSelectStickyNoteFromCanvas}
+        onUpdateStickyNote={handleUpdateStickyNote}
+        onDeleteStickyNote={handleDeleteStickyNote}
+        onUpdateRuler={setActiveRuler}
+        onCloseRuler={() => setActiveRuler(null)}
+        onMoveZoomBox={handleMoveZoomBox}
+        onToggleBookmark={handleToggleBookmarkPage}
+        onOpenContextMenu={handleOpenContextMenuFromCanvas}
+        onHoverPagePoint={handleHoverPagePointFromCanvas}
+        onDropImageFiles={handleDropImageFiles}
+        onDropPdfFiles={handleDropPdfFiles}
+        onMoveSelection={handleMoveSelection}
+        onScaleSelection={handleScaleSelection}
+        onRotateSelection={handleRotateSelection}
+        onCaptureSnapshot={handleCaptureSnapshot}
+      />
+    </div>
+  );
+
   return (
     <div
       data-testid="vellum-app"
@@ -2790,12 +3481,28 @@ export default function App() {
       <TopHeaderBar
         notebookTitle={activeNotebook.title}
         onRenameNotebook={handleRenameNotebook}
+        activePage={activePage}
         pageNumber={activePageIdx + 1}
         pageCount={activeNotebook.pages.length}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={handleToggleSidebar}
         gridOverviewOpen={gridOverviewOpen}
         onToggleGridOverview={handleToggleGridOverview}
+        spreadView={spreadView}
+        onToggleSpreadView={handleToggleSpreadView}
+        pageStyleOpen={pageStyleOpen}
+        onTogglePageStylePopover={handleTogglePageStylePopover}
+        onClosePageStylePopover={handleClosePageStylePopover}
+        applyTemplateGlobally={applyTemplateGlobally}
+        onToggleApplyGlobally={setApplyTemplateGlobally}
+        onChangeTemplate={handleChangeTemplate}
+        onChangeTheme={handleChangeTheme}
+        onChangeLineSpacing={handleChangeLineSpacing}
+        onChangeMarginLeft={handleChangeMarginLeft}
+        onChangePageSize={handleChangePageSize}
+        pomodoroOpen={pomodoroOpen}
+        onTogglePomodoroPopover={handleTogglePomodoroPopover}
+        onClosePomodoroPopover={handleClosePomodoroPopover}
         onOpenBookshelf={handleOpenDrawer}
         onOpenSearch={() => setGlobalSearchOpen(true)}
         uiDark={uiDark}
@@ -2808,6 +3515,9 @@ export default function App() {
         onCloseThemePopover={handleCloseThemePopover}
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
+        autoHideChrome={autoHideChrome}
+        onToggleAutoHideChrome={handleToggleAutoHideChrome}
+        chromeHidden={chromeHidden}
         showShortcuts={showShortcuts}
         onToggleShortcuts={handleToggleShortcuts}
         zoom={zoom}
@@ -2819,6 +3529,35 @@ export default function App() {
         isExportingPdf={isExportingPdf}
         pwaButton={pwaButtonNode}
       />
+
+      {isFullscreen && autoHideChrome && chromeHidden && (
+        <>
+          <div
+            aria-hidden="true"
+            onPointerMove={(e) => {
+              if (e.pointerType !== 'touch') revealFocusChrome();
+            }}
+            className="fixed top-0 inset-x-0 h-2.5 z-40"
+          />
+          <div
+            aria-hidden="true"
+            onPointerMove={(e) => {
+              if (e.pointerType !== 'touch') revealFocusChrome();
+            }}
+            className="fixed bottom-0 inset-x-0 h-2.5 z-40"
+          />
+          <button
+            type="button"
+            data-testid="focus-reveal-controls"
+            aria-label="Show studio controls"
+            onClick={revealFocusChrome}
+            className="studio-sheet-enter fixed top-2.5 right-3 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--studio-popover-bg)] backdrop-blur-md border border-[var(--studio-border)] text-xs font-medium text-zinc-700 dark:text-zinc-200 shadow-lg hover:opacity-95 transition-opacity"
+          >
+            <Eye className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
+            <span>Controls</span>
+          </button>
+        </>
+      )}
 
       {!isFullscreen && (
         <NotebookTabStrip
@@ -2836,14 +3575,12 @@ export default function App() {
           isOpen={sidebarOpen}
           pages={activeNotebook.pages}
           activePageId={activePageId}
-          applyGlobally={applyTemplateGlobally}
           isImportingPdf={isImportingPdf}
           viewMode={sidebarViewMode}
           onChangeViewMode={handleChangeSidebarViewMode}
           onOpenGridOverview={handleToggleGridOverview}
           onRenamePage={handleRenamePage}
           onToggleBookmark={handleToggleBookmarkPage}
-          onToggleApplyGlobally={setApplyTemplateGlobally}
           onSelectPage={handleSelectPageFromSidebar}
           onAddBlankPage={handleAddBlankPage}
           onAppendPdfFile={handleAppendPdfFileFromSidebar}
@@ -2851,14 +3588,12 @@ export default function App() {
           onDuplicatePage={handleDuplicatePage}
           onDeletePage={handleDeletePage}
           onMovePage={handleMovePage}
-          onChangeTemplate={handleChangeTemplate}
-          onChangeTheme={handleChangeTheme}
-          onChangePageSize={handleChangePageSize}
         />
 
         <div className="relative flex-1 flex flex-col min-w-0 min-h-0">
           <main
             ref={viewportRef}
+            data-spread-view={spreadView ? 'true' : 'false'}
             onPointerDown={handleViewportPointerDown}
             onPointerMove={handleViewportPointerMove}
             onPointerUp={handleViewportPointerUp}
@@ -2866,89 +3601,34 @@ export default function App() {
             onDragOver={handleViewportDragOver}
             onDrop={handleViewportDrop}
             className={`flex-1 overflow-auto overscroll-none [overflow-anchor:none] vellum-scroll ${
+              dockAnchor === 'top' && !(isFullscreen && autoHideChrome && chromeHidden)
+                ? 'pt-0'
+                : isFullscreen && !chromeHidden
+                  ? 'pt-[52px]'
+                  : 'pt-1'
+            } ${
               dockAnchor === 'bottom'
-                ? 'pt-1 pb-[62px] px-2.5 sm:px-5'
+                ? 'pb-[62px] px-2.5 sm:px-5'
                 : dockAnchor === 'top'
-                  ? 'pt-1 pb-3 px-2.5 sm:px-5'
-                  : 'pt-1 pb-4 pl-[60px] pr-2.5 sm:pr-5'
+                  ? 'pb-3 px-2.5 sm:px-5'
+                  : 'pb-4 pl-[60px] pr-2.5 sm:pr-5'
             } ${spacePanning ? 'cursor-grab active:cursor-grabbing' : ''}`}
           >
-            {activeNotebook.pages.map((page, idx) => (
-              <div
-                key={page.id}
-                data-page-wrapper=""
-                data-page-id={page.id}
-                ref={(el) => {
-                  pageRefs.current[page.id] = el;
-                }}
-                className="mx-auto w-fit mb-4 last:mb-0 scroll-mt-1"
-              >
-                <PageCanvas
-                  page={page}
-                  pageNumber={idx + 1}
-                  isActivePage={page.id === activePageId}
-                  isNearViewport={isPageNearViewport({
-                    pageId: page.id,
-                    pageIndex: idx,
-                    activePageIndex: activePageIdx,
-                    nearPageIds,
-                    hasIntersectionObserver: typeof IntersectionObserver !== 'undefined',
-                  })}
-                  zoom={zoom}
-                  settledZoom={settledZoom}
-                  activeTool={activeTool}
-                  activeShapeKind={activeShapeKind}
-                  penColor={penColor}
-                  penWidthMm={penWidthMm}
-                  penOpacity={penOpacity}
-                  shapeSnapEnabled={shapeSnapEnabled}
-                  eraserMode={eraserMode}
-                  eraserSizePx={eraserSizePx}
-                  eraserHighlighterOnly={eraserHighlighterOnly}
-                  spacePanning={spacePanning}
-                  selectedImageId={selectedImageId}
-                  selectedTextId={selectedTextId}
-                  selectedStickyNoteId={selectedStickyNoteId}
-                  editingTextId={editingTextId}
-                  selection={selection}
-                  activeRuler={activeRuler}
-                  zoomBox={zoomBox}
-                  onActivatePage={setActivePageId}
-                  onCanvasPointerDown={handleCloseDockPopover}
-                  onDrawingStateChange={handleDrawingStateChange}
-                  onCommitStroke={handleCommitStroke}
-                  onEraseAt={handleEraseAt}
-                  onEndEraseBatch={handleEndEraseBatch}
-                  onCompleteLasso={handleCompleteLasso}
-                  onClearSelection={handleClearSelection}
-                  onSelectImage={handleSelectImageFromCanvas}
-                  onUpdateImage={handleUpdateImage}
-                  onDeleteImage={handleDeleteImage}
-                  onDuplicateImage={handleDuplicateImage}
-                  onReorderImage={handleReorderImage}
-                  onSelectText={handleSelectTextFromCanvas}
-                  onStartEditText={handleStartEditTextFromCanvas}
-                  onStopEditText={handleStopEditTextFromCanvas}
-                  onUpdateText={handleUpdateText}
-                  onDeleteText={handleDeleteText}
-                  onDuplicateText={handleDuplicateText}
-                  onSelectStickyNote={handleSelectStickyNoteFromCanvas}
-                  onUpdateStickyNote={handleUpdateStickyNote}
-                  onDeleteStickyNote={handleDeleteStickyNote}
-                  onUpdateRuler={setActiveRuler}
-                  onCloseRuler={() => setActiveRuler(null)}
-                  onMoveZoomBox={handleMoveZoomBox}
-                  onToggleBookmark={handleToggleBookmarkPage}
-                  onOpenContextMenu={handleOpenContextMenuFromCanvas}
-                  onHoverPagePoint={handleHoverPagePointFromCanvas}
-                  onDropImageFiles={handleDropImageFiles}
-                  onDropPdfFiles={handleDropPdfFiles}
-                  onMoveSelection={handleMoveSelection}
-                  onScaleSelection={handleScaleSelection}
-                  onRotateSelection={handleRotateSelection}
-                />
-              </div>
-            ))}
+            {spreadGroups
+              ? spreadGroups.map((group) => (
+                  <div
+                    key={`spread-${group.spreadIndex}`}
+                    data-testid={`spread-row-${group.spreadIndex + 1}`}
+                    className="mx-auto w-fit flex flex-col lg:flex-row items-start justify-center gap-4 mb-5 last:mb-0"
+                  >
+                    {group.pages.map(({ page, pageIndex }) =>
+                      renderPageNode(page, pageIndex, 'w-fit scroll-mt-1')
+                    )}
+                  </div>
+                ))
+              : activeNotebook.pages.map((page, idx) =>
+                  renderPageNode(page, idx, 'mx-auto w-fit mb-4 last:mb-0 scroll-mt-1')
+                )}
           </main>
 
           {zoomBox && zoomBoxPage && !drawerOpen && !isFullscreen && (
@@ -3006,6 +3686,12 @@ export default function App() {
             onTriggerOpenPdf={handleTriggerOpenToolbarPdf}
             isImportingPdf={isImportingPdf}
             selectedImageId={selectedImageId}
+            selectedImageLocked={Boolean(
+              selectedImageId &&
+                activeNotebook.pages.some((p) =>
+                  p.images.some((im) => im.id === selectedImageId && im.locked)
+                )
+            )}
             onFinishImageEditing={handleFinishImageEditing}
             onDeleteSelectedImage={handleDeleteSelection}
             selection={selection}
@@ -3016,6 +3702,12 @@ export default function App() {
             activePresetIndex={activePresetIndex}
             onApplyPenPreset={handleApplyPenPreset}
             onSavePenPreset={handleSavePenPreset}
+            selectedPdfText={selectedPdfText}
+            activePageHasPdf={Boolean(activePage?.pdfRef)}
+            onCopySelectedPdfText={handleCopySelectedPdfText}
+            onCaptureFullPageSnapshot={handleCaptureFullPageSnapshot}
+            hiddenForFocus={isFullscreen && autoHideChrome && chromeHidden && !openDockPopover}
+            fullscreenHeaderOffset={isFullscreen && !chromeHidden}
           />
         </div>
       </div>
@@ -3135,6 +3827,47 @@ export default function App() {
         >
           <FileUp className="w-3.5 h-3.5 animate-pulse" />
           <span>Importing PDF pages...</span>
+        </div>
+      )}
+
+      {/* Non-intrusive Clipboard Copy Confirmation Toast (Text & Annotated Snapshot) */}
+      {clipboardNotice && !importNotice && !isImportingPdf && (
+        <div
+          role="status"
+          data-testid="clipboard-toast"
+          className={`studio-sheet-enter fixed ${
+            dockAnchor === 'bottom' && !drawerOpen ? 'bottom-[68px]' : 'bottom-4'
+          } right-4 z-[60] flex items-center gap-3 px-3 py-2 rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-2xl max-w-[340px]`}
+        >
+          {clipboardNotice.previewDataUrl ? (
+            <img
+              src={clipboardNotice.previewDataUrl}
+              alt="Copied snapshot preview"
+              className="w-11 h-11 rounded-lg object-cover border border-[var(--studio-border)] bg-white shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-xl bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] flex items-center justify-center shrink-0">
+              <Check className="w-4 h-4" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+              {clipboardNotice.message}
+            </div>
+            {clipboardNotice.detail && (
+              <div className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 truncate">
+                {clipboardNotice.detail}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss clipboard notification"
+            onClick={() => setClipboardNotice(null)}
+            className="p-1 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

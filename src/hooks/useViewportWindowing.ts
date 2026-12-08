@@ -16,6 +16,7 @@ interface UseViewportWindowingOptions {
   setActivePageId: (pageId: string) => void;
   isUserDrawingRef: React.MutableRefObject<boolean>;
   zoom: number;
+  layoutKey?: string;
 }
 
 export function useViewportWindowing({
@@ -28,6 +29,7 @@ export function useViewportWindowing({
   setActivePageId,
   isUserDrawingRef,
   zoom,
+  layoutKey = '',
 }: UseViewportWindowingOptions) {
   const [nearPageIds, setNearPageIds] = useState<Set<string>>(() => new Set());
   const [settledZoom, setSettledZoom] = useState<number>(zoom);
@@ -112,7 +114,7 @@ export function useViewportWindowing({
     return () => {
       observer.disconnect();
     };
-  }, [isLoaded, activeNotebookId, pagesOrderKey, viewportRef, pageRefs, activeNotebookRef]);
+  }, [isLoaded, activeNotebookId, pagesOrderKey, layoutKey, viewportRef, pageRefs, activeNotebookRef]);
 
   useEffect(() => {
     const vp = viewportRef.current;
@@ -151,6 +153,11 @@ export function useViewportWindowing({
         if (!el) continue;
         const r = el.getBoundingClientRect();
         rects.push({ pageId: p.id, top: r.top, bottom: r.bottom });
+      }
+      const mid = (vpRect.top + vpRect.bottom) * 0.5;
+      const activeRect = rects.find((r) => r.pageId === activePageIdRef.current);
+      if (activeRect && activeRect.top <= mid && activeRect.bottom >= mid) {
+        return;
       }
       const centeredId = findCenteredPageId(rects, vpRect.top, vpRect.bottom);
       if (centeredId && centeredId !== activePageIdRef.current) {

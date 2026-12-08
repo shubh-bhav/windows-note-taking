@@ -55,6 +55,14 @@ async function loadPdfProxy(pdfAssetId: string): Promise<pdfjsLib.PDFDocumentPro
   }
 }
 
+export async function getPdfPageProxy(
+  pdfAssetId: string,
+  pageIndex: number
+): Promise<pdfjsLib.PDFPageProxy> {
+  const doc = await loadPdfProxy(pdfAssetId);
+  return doc.getPage(pageIndex + 1);
+}
+
 export async function importPdfFileToPages(
   file: File,
   theme: PageTheme = 'pure-white'

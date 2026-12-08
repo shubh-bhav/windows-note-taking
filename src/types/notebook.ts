@@ -1,7 +1,16 @@
 export type PenToolKind = 'fountain' | 'ballpoint' | 'highlighter';
-export type ToolKind = PenToolKind | 'eraser' | 'lasso' | 'pan' | 'shape';
+export type ToolKind = PenToolKind | 'eraser' | 'lasso' | 'pan' | 'shape' | 'textSelect' | 'snapshot';
 export type EraserMode = 'stroke' | 'precision';
-export type PageTemplate = 'blank' | 'ruled' | 'grid' | 'dotted' | 'cornell';
+export type StrokeStyleKind = 'solid' | 'dashed' | 'dotted';
+export type PageTemplate =
+  | 'blank'
+  | 'ruled'
+  | 'grid'
+  | 'dotted'
+  | 'cornell'
+  | 'planner'
+  | 'engineering'
+  | 'study';
 export type PageTheme = 'pitch-black' | 'dark-slate' | 'warm-paper' | 'pure-white' | 'custom';
 export type ShapeKind =
   | 'line'
@@ -58,6 +67,11 @@ export interface Stroke {
   points: StrokePoint[];
   isShape?: boolean;
   shapeType?: ShapeKind;
+  fillColor?: string;
+  fillOpacity?: number;
+  strokeStyle?: StrokeStyleKind;
+  rotationDeg?: number;
+  locked?: boolean;
   createdAt: number;
 }
 
@@ -80,6 +94,7 @@ export interface PageImage {
   naturalHeight: number;
   rotation: number;
   aspectLocked: boolean;
+  locked?: boolean;
   zIndex: number;
   crop?: ImageCrop;
 }
@@ -140,6 +155,8 @@ export interface NotePage {
   template: PageTemplate;
   theme: PageTheme;
   customBgColor?: string;
+  lineSpacingPx?: number;
+  marginLeftPx?: number;
   strokes: Stroke[];
   images: PageImage[];
   texts?: PageText[];
@@ -157,6 +174,8 @@ export interface Notebook {
   defaultTemplate: PageTemplate;
   defaultTheme: PageTheme;
   defaultCustomBgColor?: string;
+  defaultLineSpacingPx?: number;
+  defaultMarginLeftPx?: number;
   defaultPageWidth?: number;
   defaultPageHeight?: number;
   coverId?: NotebookCoverId;

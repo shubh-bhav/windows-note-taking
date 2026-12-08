@@ -22,6 +22,8 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['E'], label: 'Eraser' },
       { keys: ['L'], label: 'Lasso Select' },
       { keys: ['V'], label: 'Pan & Select' },
+      { keys: ['T'], label: 'PDF Text Select & Copy' },
+      { keys: ['C'], label: 'Snapshot Page / Region' },
     ],
   },
   {
@@ -31,6 +33,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['Ctrl', 'K'], label: 'Global Search across notebooks' },
       { keys: ['Space', 'Drag'], label: 'Pan around page' },
       { keys: ['G'], label: 'All Pages Grid Overview' },
+      { keys: ['D'], label: 'Toggle Two-Page Spread View' },
       { keys: ['F'], label: 'Fullscreen Focus mode' },
       { keys: ['M'], label: 'Toggle Handwriting Zoom Box' },
       { keys: ['R'], label: 'Toggle Straightedge Ruler' },

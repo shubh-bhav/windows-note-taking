@@ -9,6 +9,7 @@ import {
   drawStrokeOnCanvas,
   mmToPx,
   recognizeShape,
+  translateStroke,
   Vec2,
 } from '../engine/inkEngine';
 import {
@@ -29,14 +30,23 @@ import { ContextMenuState } from './CanvasContextMenu';
 import { ImageLayer } from './ImageLayer';
 import { LassoOverlay } from './LassoOverlay';
 import { PageBackground } from './PageBackground';
+import { PdfTextSelectionLayer } from './PdfTextSelectionLayer';
 import { RulerOverlay } from './RulerOverlay';
+import { ShapeSelectionOverlay } from './ShapeSelectionOverlay';
 import { StickyNoteLayer } from './StickyNoteLayer';
 import { TextLayer } from './TextLayer';
 import { isDarkPageTheme } from '../utils/pageColor';
+import { findTopShapeAtPoint } from '../utils/shapeGeometry';
 import {
   buildShapePresetPoints,
   projectPointToRulerEdge,
 } from '../utils/studioLogic';
+import {
+  formatSnapshotDimensions,
+  isValidSnapshotCrop,
+  normalizeDragCropRect,
+  SnapshotCropRect,
+} from '../utils/snapshotCapture';
 
 interface PageCanvasProps {
   page: NotePage;
@@ -56,6 +66,7 @@ interface PageCanvasProps {
   eraserHighlighterOnly: boolean;
   spacePanning: boolean;
   selectedImageId: string | null;
+  selectedShapeId?: string | null;
   selectedTextId: string | null;
   selectedStickyNoteId?: string | null;
   editingTextId: string | null;
@@ -70,6 +81,11 @@ interface PageCanvasProps {
   onEndEraseBatch: (pageId: string) => void;
   onCompleteLasso: (pageId: string, polygon: Vec2[]) => void;
   onClearSelection: () => void;
+  onSelectShape?: (shapeId: string | null) => void;
+  onUpdateShape?: (pageId: string, strokeId: string, patch: Partial<Stroke>, commit?: boolean) => void;
+  onDeleteShape?: (pageId: string, strokeId: string) => void;
+  onDuplicateShape?: (pageId: string, strokeId: string) => void;
+  onReorderShape?: (pageId: string, strokeId: string, dir: 'forward' | 'backward') => void;
   onSelectImage: (imageId: string | null) => void;
   onUpdateImage: (pageId: string, imageId: string, patch: any, commit?: boolean) => void;
   onDeleteImage: (pageId: string, imageId: string) => void;
@@ -100,6 +116,7 @@ interface PageCanvasProps {
   onMoveSelection: (dx: number, dy: number, commit: boolean) => void;
   onScaleSelection: (ox: number, oy: number, sx: number, sy: number, commit: boolean) => void;
   onRotateSelection: (cx: number, cy: number, angleRad: number, commit: boolean) => void;
+  onCaptureSnapshot?: (pageId: string, cropRect?: SnapshotCropRect) => void;
 }
 
 export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
@@ -121,6 +138,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     eraserHighlighterOnly,
     spacePanning,
     selectedImageId,
+    selectedShapeId = null,
     selectedTextId,
     selectedStickyNoteId = null,
     editingTextId,
@@ -135,6 +153,11 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     onEndEraseBatch,
     onCompleteLasso,
     onClearSelection,
+    onSelectShape,
+    onUpdateShape,
+    onDeleteShape,
+    onDuplicateShape,
+    onReorderShape,
     onSelectImage,
     onUpdateImage,
     onDeleteImage,
@@ -160,6 +183,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     onMoveSelection,
     onScaleSelection,
     onRotateSelection,
+    onCaptureSnapshot,
   }) => {
     const surfaceRef = useRef<HTMLDivElement | null>(null);
     const committedHighlighterCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -178,6 +202,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const tempEraserRef = useRef(false);
     const activePointsRef = useRef<StrokePoint[]>([]);
     const lassoPointsRef = useRef<Vec2[]>([]);
+    const snapshotStartRef = useRef<Vec2 | null>(null);
     const shapeOriginRef = useRef<StrokePoint | null>(null);
     const snapTimerRef = useRef<number | null>(null);
     const snapAnchorRef = useRef<Vec2 | null>(null);
@@ -192,10 +217,18 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       originX: number;
       originY: number;
     } | null>(null);
+    const panDragShapeRef = useRef<{
+      pointerId: number;
+      stroke: Stroke;
+      startClientX: number;
+      startClientY: number;
+      moved: boolean;
+    } | null>(null);
 
     const [snapToast, setSnapToast] = useState<string | null>(null);
     const [snappedRulerEdge, setSnappedRulerEdge] = useState<'top' | 'bottom' | null>(null);
     const [isDragOver, setIsDragOver] = useState(false);
+    const [snapshotDraft, setSnapshotDraft] = useState<SnapshotCropRect | null>(null);
 
     const scaledW = Math.round(page.width * zoom);
     const scaledH = Math.round(page.height * zoom);
@@ -213,6 +246,16 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       surfaceRectRef.current = null;
     }, [zoom]);
 
+    useEffect(() => {
+      if (activeTool !== 'snapshot') {
+        snapshotStartRef.current = null;
+        setSnapshotDraft(null);
+      }
+      if (activeTool !== 'pan') {
+        panDragShapeRef.current = null;
+      }
+    }, [activeTool]);
+
     const isDarkPaper = isDarkPageTheme(page.theme, page.customBgColor);
     const hasHighlighterStrokes = useMemo(
       () => page.strokes.some((s) => s.tool === 'highlighter'),
@@ -222,6 +265,13 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const selectedStrokeSet = useMemo(
       () => new Set(selection?.pageId === page.id ? selection.strokeIds : []),
       [selectionKey]
+    );
+    const selectedShape = useMemo(
+      () =>
+        selectedShapeId
+          ? page.strokes.find((s) => s.id === selectedShapeId && s.isShape) ?? null
+          : null,
+      [page.strokes, selectedShapeId]
     );
 
     const getLiveInkContext = useCallback((canvas: HTMLCanvasElement): CanvasRenderingContext2D | null => {
@@ -391,7 +441,14 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       (pt: Vec2 | null, isActivelyDrawing = false) => {
         const el = cursorIndicatorRef.current;
         if (!el) return;
-        if (!pt || spacePanning || activeTool === 'pan' || activeTool === 'lasso') {
+        if (
+          !pt ||
+          spacePanning ||
+          activeTool === 'pan' ||
+          activeTool === 'lasso' ||
+          activeTool === 'textSelect' ||
+          activeTool === 'snapshot'
+        ) {
           el.style.opacity = '0';
           return;
         }
@@ -601,6 +658,17 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           return;
         }
 
+        if (effectiveTool === 'snapshot' && snapshotStartRef.current) {
+          const refEv = fallbackEvent ?? events[events.length - 1];
+          if (refEv) {
+            const pt = getPageCoords(refEv.clientX, refEv.clientY);
+            setSnapshotDraft(
+              normalizeDragCropRect(snapshotStartRef.current, pt, page.width, page.height)
+            );
+          }
+          return;
+        }
+
         if (effectiveTool === 'shape' && shapeOriginRef.current) {
           const refEv = fallbackEvent ?? events[events.length - 1];
           if (refEv) {
@@ -690,6 +758,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         isActivePage,
         onEraseAt,
         page.id,
+        page.width,
+        page.height,
         scheduleLiveRender,
         scheduleShapeSnap,
         shapeSnapEnabled,
@@ -741,7 +811,38 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (selectedStickyNoteId) onSelectStickyNote?.(null);
       if (editingTextId) onStopEditText();
 
-      if (spacePanning || activeTool === 'pan') return;
+      if (!spacePanning && activeTool === 'pan' && e.button === 0) {
+        surfaceRectRef.current = surfaceRef.current?.getBoundingClientRect() ?? null;
+        const pt = getPageCoords(e.clientX, e.clientY);
+        const hitShape = findTopShapeAtPoint(page.strokes, pt, 10 / zoom);
+        if (hitShape) {
+          e.stopPropagation();
+          e.preventDefault();
+          if (selectedImageId) onSelectImage(null);
+          if (selection) onClearSelection();
+          onSelectShape?.(hitShape.id);
+          if (!hitShape.locked) {
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore synthetic pointer
+            }
+            panDragShapeRef.current = {
+              pointerId: e.pointerId,
+              stroke: hitShape,
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+              moved: false,
+            };
+          }
+          return;
+        }
+        if (selectedImageId) onSelectImage(null);
+        if (selectedShapeId) onSelectShape?.(null);
+        return;
+      }
+
+      if (spacePanning || activeTool === 'pan' || activeTool === 'textSelect') return;
 
       const isBarrelButton = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
       if (e.button !== 0 && !isBarrelButton) return;
@@ -757,6 +858,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       let pt = getPageCoords(e.clientX, e.clientY);
 
       if (selectedImageId) onSelectImage(null);
+      if (selectedShapeId) onSelectShape?.(null);
       if (selection && activeTool !== 'lasso') onClearSelection();
 
       const useEraser =
@@ -788,6 +890,17 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         onClearSelection();
         lassoPointsRef.current = [pt];
         scheduleLiveRender();
+        return;
+      }
+
+      if (effectiveTool === 'snapshot') {
+        snapshotStartRef.current = pt;
+        setSnapshotDraft({
+          x: clamp(pt.x, 0, page.width),
+          y: clamp(pt.y, 0, page.height),
+          width: 0,
+          height: 0,
+        });
         return;
       }
 
@@ -829,6 +942,20 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         lastPenActivityTimeRef.current = performance.now();
       }
 
+      const shapeDrag = panDragShapeRef.current;
+      if (shapeDrag && shapeDrag.pointerId === e.pointerId) {
+        e.stopPropagation();
+        if (!shapeDrag.moved && Math.hypot(e.clientX - shapeDrag.startClientX, e.clientY - shapeDrag.startClientY) < 2) {
+          return;
+        }
+        shapeDrag.moved = true;
+        const dx = (e.clientX - shapeDrag.startClientX) / zoom;
+        const dy = (e.clientY - shapeDrag.startClientY) / zoom;
+        const movedStroke = translateStroke(shapeDrag.stroke, dx, dy);
+        onUpdateShape?.(page.id, shapeDrag.stroke.id, { points: movedStroke.points }, false);
+        return;
+      }
+
       if (!isDrawingRef.current) {
         if (e.pointerType === 'touch' && performance.now() - lastPenActivityTimeRef.current < 650) {
           return;
@@ -852,6 +979,24 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     };
 
     const finishPointerGesture = (e: React.PointerEvent<HTMLDivElement>) => {
+      const shapeDrag = panDragShapeRef.current;
+      if (shapeDrag && shapeDrag.pointerId === e.pointerId) {
+        e.stopPropagation();
+        panDragShapeRef.current = null;
+        surfaceRectRef.current = null;
+        try {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {
+          // ignore
+        }
+        if (shapeDrag.moved) {
+          onUpdateShape?.(page.id, shapeDrag.stroke.id, {}, true);
+        }
+        return;
+      }
+
       if (isDrawingRef.current && activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
         return;
       }
@@ -905,6 +1050,19 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         clearLiveLayers();
         if (poly.length >= 3) {
           onCompleteLasso(page.id, poly);
+        }
+        return;
+      }
+
+      if (effectiveTool === 'snapshot') {
+        const start = snapshotStartRef.current;
+        snapshotStartRef.current = null;
+        setSnapshotDraft(null);
+        if (start) {
+          const finalRect = normalizeDragCropRect(start, endPt, page.width, page.height);
+          if (isValidSnapshotCrop(finalRect)) {
+            onCaptureSnapshot?.(page.id, finalRect);
+          }
         }
         return;
       }
@@ -1055,9 +1213,11 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const cursorClass =
       spacePanning || activeTool === 'pan'
         ? 'cursor-grab active:cursor-grabbing'
-        : activeTool === 'eraser'
-          ? 'cursor-none'
-          : 'cursor-crosshair';
+        : activeTool === 'textSelect'
+          ? 'cursor-text'
+          : activeTool === 'eraser'
+            ? 'cursor-none'
+            : 'cursor-crosshair';
 
     return (
       <div className="flex flex-col items-center">
@@ -1128,7 +1288,14 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           onDragOver={handleDragOver}
           onDragLeave={() => setIsDragOver(false)}
           onDrop={handleDrop}
-          style={{ width: `${scaledW}px`, height: `${scaledH}px`, contain: 'layout style' }}
+          style={{
+            width: `${scaledW}px`,
+            height: `${scaledH}px`,
+            contain: 'layout style',
+            ...(activeTool === 'textSelect'
+              ? { userSelect: 'text', WebkitUserSelect: 'text', touchAction: 'auto' }
+              : {}),
+          }}
           className={`relative rounded-[8px] overflow-hidden ink-surface ${cursorClass} ${
             isActivePage
               ? 'ring-1 ring-[var(--studio-accent-ring)] shadow-[0_14px_40px_-10px_rgba(15,23,42,0.22)] dark:shadow-[0_24px_60px_-16px_rgba(0,0,0,0.72)]'
@@ -1156,9 +1323,11 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
               selectedImageId={selectedImageId}
               interactive={activeTool === 'lasso' || activeTool === 'pan'}
               zoom={zoom}
+              layerMode="content"
               onSelectImage={(id) => {
                 onActivatePage(page.id);
                 onSelectText(null);
+                if (id) onSelectShape?.(null);
                 onSelectImage(id);
               }}
               onUpdateImage={(id, patch, commit) => onUpdateImage(page.id, id, patch, commit)}
@@ -1177,7 +1346,10 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
               layerMode="content"
               onSelectText={(id) => {
                 onActivatePage(page.id);
-                if (id) onSelectImage(null);
+                if (id) {
+                  onSelectImage(null);
+                  onSelectShape?.(null);
+                }
                 onSelectText(id);
               }}
               onStartEditText={onStartEditText}
@@ -1249,36 +1421,126 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
             </svg>
           )}
 
-          {/* 5. Selected Text Controls Overlay (above ink strokes so action bar is never obscured) */}
-          {(selectedTextId || editingTextId) && (page.texts?.length ?? 0) > 0 && (
+          {/* 4b. Lazy PDF Text Selection Layer (rendered only during Text Select tool) */}
+          {page.pdfRef && activeTool === 'textSelect' && (
+            <PdfTextSelectionLayer
+              pdfAssetId={page.pdfRef.pdfAssetId}
+              pageIndex={page.pdfRef.pageIndex}
+              pageWidth={page.width}
+              zoom={zoom}
+              scaledW={scaledW}
+              scaledH={scaledH}
+              isNearViewport={isNearViewport}
+            />
+          )}
+
+          {/* 4c. Live Annotated Snapshot Crop Marquee */}
+          {activeTool === 'snapshot' && snapshotDraft && (
             <div
-              className="absolute top-0 left-0 origin-top-left pointer-events-none"
+              data-testid={`snapshot-marquee-${page.id}`}
+              className="absolute inset-0 z-20 pointer-events-none"
+            >
+              <svg
+                viewBox={`0 0 ${page.width} ${page.height}`}
+                width={scaledW}
+                height={scaledH}
+                className="block w-full h-full"
+              >
+                <path
+                  d={`M 0 0 H ${page.width} V ${page.height} H 0 Z M ${snapshotDraft.x} ${snapshotDraft.y} V ${
+                    snapshotDraft.y + snapshotDraft.height
+                  } H ${snapshotDraft.x + snapshotDraft.width} V ${snapshotDraft.y} Z`}
+                  fill="rgba(9, 11, 16, 0.44)"
+                  fillRule="evenodd"
+                />
+                {snapshotDraft.width > 1 && snapshotDraft.height > 1 && (
+                  <rect
+                    x={snapshotDraft.x}
+                    y={snapshotDraft.y}
+                    width={snapshotDraft.width}
+                    height={snapshotDraft.height}
+                    fill="none"
+                    stroke="var(--studio-accent)"
+                    strokeWidth={2 / zoom}
+                  />
+                )}
+              </svg>
+              {isValidSnapshotCrop(snapshotDraft) && (
+                <div
+                  style={{
+                    left: `${Math.min(
+                      Math.max(8, snapshotDraft.x * zoom),
+                      Math.max(8, scaledW - 118)
+                    )}px`,
+                    top: `${
+                      snapshotDraft.y * zoom > 30
+                        ? snapshotDraft.y * zoom - 26
+                        : Math.min(scaledH - 26, (snapshotDraft.y + snapshotDraft.height) * zoom + 6)
+                    }px`,
+                  }}
+                  className="absolute px-2 py-0.5 rounded-md bg-zinc-950/92 text-white border border-[var(--studio-accent-ring)] font-mono text-[11px] tabular-nums shadow-md whitespace-nowrap"
+                >
+                  {formatSnapshotDimensions(snapshotDraft)}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 5. Selected Image & Text Controls Overlay (above ink strokes so action bar is never obscured) */}
+          {((selectedImageId && page.images.length > 0 && (activeTool === 'lasso' || activeTool === 'pan')) ||
+            ((selectedTextId || editingTextId) && (page.texts?.length ?? 0) > 0)) && (
+            <div
+              className="absolute top-0 left-0 origin-top-left pointer-events-none z-20"
               style={{
                 width: `${page.width}px`,
                 height: `${page.height}px`,
                 transform: `scale(${zoom})`,
               }}
             >
-              <TextLayer
-                texts={page.texts ?? []}
-                pageTheme={page.theme}
-                customBgColor={page.customBgColor}
-                selectedTextId={selectedTextId}
-                editingTextId={editingTextId}
-                interactive={activeTool === 'lasso' || activeTool === 'pan'}
-                zoom={zoom}
-                layerMode="controls"
-                onSelectText={(id) => {
-                  onActivatePage(page.id);
-                  if (id) onSelectImage(null);
-                  onSelectText(id);
-                }}
-                onStartEditText={onStartEditText}
-                onStopEditText={onStopEditText}
-                onUpdateText={(id, patch, commit) => onUpdateText(page.id, id, patch, commit)}
-                onDeleteText={(id) => onDeleteText(page.id, id)}
-                onDuplicateText={(id) => onDuplicateText(page.id, id)}
-              />
+              {selectedImageId && page.images.length > 0 && (activeTool === 'lasso' || activeTool === 'pan') && (
+                <ImageLayer
+                  images={page.images}
+                  selectedImageId={selectedImageId}
+                  interactive={true}
+                  zoom={zoom}
+                  layerMode="controls"
+                  onSelectImage={(id) => {
+                    onActivatePage(page.id);
+                    onSelectText(null);
+                    if (id) onSelectShape?.(null);
+                    onSelectImage(id);
+                  }}
+                  onUpdateImage={(id, patch, commit) => onUpdateImage(page.id, id, patch, commit)}
+                  onDeleteImage={(id) => onDeleteImage(page.id, id)}
+                  onDuplicateImage={(id) => onDuplicateImage(page.id, id)}
+                  onReorderImage={(id, dir) => onReorderImage(page.id, id, dir)}
+                />
+              )}
+              {(selectedTextId || editingTextId) && (page.texts?.length ?? 0) > 0 && (
+                <TextLayer
+                  texts={page.texts ?? []}
+                  pageTheme={page.theme}
+                  customBgColor={page.customBgColor}
+                  selectedTextId={selectedTextId}
+                  editingTextId={editingTextId}
+                  interactive={activeTool === 'lasso' || activeTool === 'pan'}
+                  zoom={zoom}
+                  layerMode="controls"
+                  onSelectText={(id) => {
+                    onActivatePage(page.id);
+                    if (id) {
+                      onSelectImage(null);
+                      onSelectShape?.(null);
+                    }
+                    onSelectText(id);
+                  }}
+                  onStartEditText={onStartEditText}
+                  onStopEditText={onStopEditText}
+                  onUpdateText={(id, patch, commit) => onUpdateText(page.id, id, patch, commit)}
+                  onDeleteText={(id) => onDeleteText(page.id, id)}
+                  onDuplicateText={(id) => onDuplicateText(page.id, id)}
+                />
+              )}
             </div>
           )}
 
@@ -1304,6 +1566,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
                     onActivatePage(page.id);
                     if (id) {
                       onSelectImage(null);
+                      onSelectShape?.(null);
                       onSelectText(null);
                     }
                     onSelectStickyNote?.(id);
@@ -1403,6 +1666,29 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
                 onMoveSelection={onMoveSelection}
                 onScaleSelection={onScaleSelection}
                 onRotateSelection={onRotateSelection}
+              />
+            </div>
+          )}
+
+          {/* 8b. Hand-Tool Selected Shape Overlay */}
+          {selectedShape && activeTool === 'pan' && onUpdateShape && onDeleteShape && onDuplicateShape && onReorderShape && (
+            <div
+              className="absolute top-0 left-0 origin-top-left pointer-events-none z-30"
+              style={{
+                width: `${page.width}px`,
+                height: `${page.height}px`,
+                transform: `scale(${zoom})`,
+              }}
+            >
+              <ShapeSelectionOverlay
+                stroke={selectedShape}
+                pageWidth={page.width}
+                pageHeight={page.height}
+                zoom={zoom}
+                onUpdateShape={(strokeId, patch, commit) => onUpdateShape(page.id, strokeId, patch, commit)}
+                onDeleteShape={(strokeId) => onDeleteShape(page.id, strokeId)}
+                onDuplicateShape={(strokeId) => onDuplicateShape(page.id, strokeId)}
+                onReorderShape={(strokeId, dir) => onReorderShape(page.id, strokeId, dir)}
               />
             </div>
           )}

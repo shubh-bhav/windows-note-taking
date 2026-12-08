@@ -1,8 +1,16 @@
-import { degrees, PDFDocument, PDFFont, rgb, StandardFonts } from 'pdf-lib';
-import { strokeToSvgPath } from '../engine/inkEngine';
+import { degrees, LineCapStyle, PDFDocument, PDFFont, rgb, StandardFonts } from 'pdf-lib';
+import { mmToPx, strokeToCenterlinePath, strokeToSvgPath } from '../engine/inkEngine';
 import { Notebook, PageImage, PageText, StickyNote, StickyNoteColor } from '../types/notebook';
+import { getStrokeDashArray, isClosedShapeKind } from './shapeGeometry';
 import { getPagePalette, isDarkPageTheme } from './pageColor';
 import { getCornellLayout } from './pageSizes';
+import {
+  getEngineeringLayout,
+  getPlannerLayout,
+  getStudyLayout,
+  resolvePageMarginPx,
+  resolvePageSpacingPx,
+} from './pageTemplates';
 import { getPdfAsset } from './storage';
 
 const STICKY_PDF_COLORS: Record<
@@ -164,11 +172,16 @@ export async function exportNotebookToPdf(
 
       const lc = hexToRgb(page.template === 'dotted' ? palette.dot : palette.line);
       const mc = hexToRgb(palette.isDark ? '#e11d48' : '#e07a7a');
+      const tc = hexToRgb(palette.isDark ? '#94a3b8' : '#64748b');
       const lineColor = rgb(lc.r, lc.g, lc.b);
       const marginColor = rgb(mc.r, mc.g, mc.b);
+      const labelColor = rgb(tc.r, tc.g, tc.b);
+
+      const spacingPx = resolvePageSpacingPx(page);
+      const marginLeftPx = resolvePageMarginPx(page);
 
       if (page.template === 'ruled') {
-        const step = 32 * scaleToPdf;
+        const step = spacingPx * scaleToPdf;
         for (let y = 84 * scaleToPdf; y < pdfH - 24 * scaleToPdf; y += step) {
           pdfPage.drawLine({
             start: { x: 0, y: pdfH - y },
@@ -177,8 +190,18 @@ export async function exportNotebookToPdf(
             color: lineColor,
           });
         }
+        if (marginLeftPx > 0 && marginLeftPx < page.width - 24) {
+          const mx = marginLeftPx * scaleToPdf;
+          pdfPage.drawLine({
+            start: { x: mx, y: 0 },
+            end: { x: mx, y: pdfH },
+            thickness: 0.9,
+            color: marginColor,
+            opacity: 0.7,
+          });
+        }
       } else if (page.template === 'grid') {
-        const step = 28 * scaleToPdf;
+        const step = spacingPx * scaleToPdf;
         for (let x = step; x < pdfW; x += step) {
           pdfPage.drawLine({
             start: { x, y: 0 },
@@ -195,10 +218,20 @@ export async function exportNotebookToPdf(
             color: lineColor,
           });
         }
+        if (marginLeftPx > 0 && marginLeftPx < page.width - 24) {
+          const mx = marginLeftPx * scaleToPdf;
+          pdfPage.drawLine({
+            start: { x: mx, y: 0 },
+            end: { x: mx, y: pdfH },
+            thickness: 0.9,
+            color: marginColor,
+            opacity: 0.7,
+          });
+        }
       } else if (page.template === 'dotted') {
-        const step = 26 * scaleToPdf;
-        for (let x = step; x < pdfW; x += step) {
-          for (let y = step; y < pdfH; y += step) {
+        const step = spacingPx * scaleToPdf;
+        for (let x = step * 0.5; x < pdfW; x += step) {
+          for (let y = step * 0.5; y < pdfH; y += step) {
             pdfPage.drawCircle({
               x,
               y: pdfH - y,
@@ -207,12 +240,219 @@ export async function exportNotebookToPdf(
             });
           }
         }
+      } else if (page.template === 'engineering') {
+        const eng = getEngineeringLayout(page.width, page.height, spacingPx);
+        const inset = eng.frameInset * scaleToPdf;
+        const headerY = eng.headerY * scaleToPdf;
+        const minor = eng.minorStep * scaleToPdf;
+        const major = eng.majorStep * scaleToPdf;
+        const innerW = Math.max(0, pdfW - inset * 2);
+        const innerH = Math.max(0, pdfH - headerY - inset);
+
+        for (let x = inset + minor; x < pdfW - inset; x += minor) {
+          const isMajor = Math.abs((x - inset) % major) < 0.8 || major - ((x - inset) % major) < 0.8;
+          pdfPage.drawLine({
+            start: { x, y: inset },
+            end: { x, y: pdfH - headerY },
+            thickness: isMajor ? 0.8 : 0.4,
+            opacity: isMajor ? 0.9 : 0.45,
+            color: lineColor,
+          });
+        }
+        for (let y = headerY + minor; y < pdfH - inset; y += minor) {
+          const isMajor = Math.abs((y - headerY) % major) < 0.8 || major - ((y - headerY) % major) < 0.8;
+          pdfPage.drawLine({
+            start: { x: inset, y: pdfH - y },
+            end: { x: pdfW - inset, y: pdfH - y },
+            thickness: isMajor ? 0.8 : 0.4,
+            opacity: isMajor ? 0.9 : 0.45,
+            color: lineColor,
+          });
+        }
+        pdfPage.drawRectangle({
+          x: inset,
+          y: inset,
+          width: innerW,
+          height: Math.max(0, pdfH - inset * 2),
+          borderColor: marginColor,
+          borderWidth: 1,
+        });
+        pdfPage.drawLine({
+          start: { x: inset, y: pdfH - headerY },
+          end: { x: pdfW - inset, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        if (innerH > 0) {
+          pdfPage.drawText('ENGINEERING / TITLE', {
+            x: inset + 10 * scaleToPdf,
+            y: pdfH - headerY + 9 * scaleToPdf,
+            size: 7.5,
+            font: helveticaFont,
+            color: labelColor,
+          });
+        }
+      } else if (page.template === 'planner') {
+        const plan = getPlannerLayout(page.width, page.height, spacingPx);
+        const pad = plan.pad * scaleToPdf;
+        const headerY = plan.headerY * scaleToPdf;
+        const splitX = plan.splitX * scaleToPdf;
+        const prioritiesBottomY = plan.prioritiesBottomY * scaleToPdf;
+        const step = plan.lineStep * scaleToPdf;
+        const leftEnd = splitX - 10 * scaleToPdf;
+        const rightStart = splitX + 12 * scaleToPdf;
+        const rightEnd = pdfW - pad;
+
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - headerY },
+          end: { x: rightEnd, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        pdfPage.drawLine({
+          start: { x: splitX, y: pad },
+          end: { x: splitX, y: pdfH - headerY - 6 * scaleToPdf },
+          thickness: 0.8,
+          color: lineColor,
+        });
+        pdfPage.drawLine({
+          start: { x: rightStart, y: pdfH - prioritiesBottomY },
+          end: { x: rightEnd, y: pdfH - prioritiesBottomY },
+          thickness: 0.9,
+          color: marginColor,
+        });
+        pdfPage.drawText('DAILY PLANNER', {
+          x: pad,
+          y: pdfH - headerY + 10 * scaleToPdf,
+          size: 8.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawText('SCHEDULE', {
+          x: pad,
+          y: pdfH - headerY - 16 * scaleToPdf,
+          size: 7.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawText('TOP 3 PRIORITIES', {
+          x: rightStart,
+          y: pdfH - headerY - 16 * scaleToPdf,
+          size: 7.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawText('NOTES & ACTION ITEMS', {
+          x: rightStart,
+          y: pdfH - prioritiesBottomY - 16 * scaleToPdf,
+          size: 7.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        const maxRows = Math.min(
+          plan.scheduleHours.length,
+          Math.max(4, Math.floor((pdfH - pad - (headerY + 34 * scaleToPdf)) / step))
+        );
+        for (let i = 0; i < maxRows; i++) {
+          const y = headerY + 38 * scaleToPdf + i * step;
+          pdfPage.drawLine({
+            start: { x: pad, y: pdfH - y },
+            end: { x: leftEnd, y: pdfH - y },
+            thickness: 0.6,
+            color: lineColor,
+          });
+          pdfPage.drawText(plan.scheduleHours[i], {
+            x: pad + 2,
+            y: pdfH - y + 4 * scaleToPdf,
+            size: 7,
+            font: helveticaFont,
+            color: labelColor,
+          });
+        }
+        const priorityGap = Math.max(
+          step,
+          Math.floor((prioritiesBottomY - (headerY + 34 * scaleToPdf)) / 3)
+        );
+        for (let i = 0; i < 3; i++) {
+          const y = headerY + 42 * scaleToPdf + i * priorityGap;
+          pdfPage.drawLine({
+            start: { x: rightStart + 14 * scaleToPdf, y: pdfH - y },
+            end: { x: rightEnd, y: pdfH - y },
+            thickness: 0.6,
+            color: lineColor,
+          });
+        }
+        for (let y = prioritiesBottomY + 42 * scaleToPdf; y < pdfH - pad; y += step) {
+          pdfPage.drawLine({
+            start: { x: rightStart, y: pdfH - y },
+            end: { x: rightEnd, y: pdfH - y },
+            thickness: 0.6,
+            color: lineColor,
+          });
+        }
+      } else if (page.template === 'study') {
+        const study = getStudyLayout(page.width, page.height, spacingPx);
+        const headerY = study.headerY * scaleToPdf;
+        const cueX = study.cueX * scaleToPdf;
+        const summaryY = study.summaryY * scaleToPdf;
+        const step = study.lineStep * scaleToPdf;
+
+        for (let y = headerY + step; y < summaryY; y += step) {
+          pdfPage.drawLine({
+            start: { x: 24 * scaleToPdf, y: pdfH - y },
+            end: { x: cueX - 12 * scaleToPdf, y: pdfH - y },
+            thickness: 0.45,
+            opacity: 0.65,
+            color: lineColor,
+          });
+          pdfPage.drawLine({
+            start: { x: cueX + 12 * scaleToPdf, y: pdfH - y },
+            end: { x: pdfW - 24 * scaleToPdf, y: pdfH - y },
+            thickness: 0.55,
+            color: lineColor,
+          });
+        }
+        pdfPage.drawLine({
+          start: { x: 0, y: pdfH - headerY },
+          end: { x: pdfW, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+          opacity: 0.65,
+        });
+        pdfPage.drawLine({
+          start: { x: cueX, y: pdfH - summaryY },
+          end: { x: cueX, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+          opacity: 0.65,
+        });
+        pdfPage.drawLine({
+          start: { x: 0, y: pdfH - summaryY },
+          end: { x: pdfW, y: pdfH - summaryY },
+          thickness: 1,
+          color: marginColor,
+          opacity: 0.65,
+        });
+        pdfPage.drawText('PROMPT / QUESTION', {
+          x: 24 * scaleToPdf,
+          y: pdfH - headerY - 18 * scaleToPdf,
+          size: 7.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawText('RECALL ANSWER & PROOF', {
+          x: cueX + 18 * scaleToPdf,
+          y: pdfH - headerY - 18 * scaleToPdf,
+          size: 7.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
       } else if (page.template === 'cornell') {
         const cornell = getCornellLayout(page.width, page.height);
         const headerY = cornell.headerY * scaleToPdf;
         const cueX = cornell.cueX * scaleToPdf;
         const summaryY = cornell.summaryY * scaleToPdf;
-        const step = cornell.lineStep * scaleToPdf;
+        const step = spacingPx * scaleToPdf;
 
         for (let y = headerY + step; y < summaryY; y += step) {
           pdfPage.drawLine({
@@ -367,11 +607,56 @@ export async function exportNotebookToPdf(
     ];
 
     for (const stroke of orderedStrokes) {
-      const svgPath = strokeToSvgPath(stroke);
-      if (!svgPath) continue;
       const c = hexToRgb(stroke.color);
       const effectiveOpacity =
         stroke.tool === 'highlighter' ? Math.min(stroke.opacity, 0.36) : stroke.opacity;
+
+      if (
+        stroke.isShape &&
+        isClosedShapeKind(stroke.shapeType) &&
+        stroke.fillColor &&
+        (stroke.fillOpacity ?? 0.25) > 0 &&
+        stroke.points.length >= 3
+      ) {
+        const fillSvg =
+          stroke.points
+            .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
+            .join(' ') + ' Z';
+        const fc = hexToRgb(stroke.fillColor);
+        pdfPage.drawSvgPath(fillSvg, {
+          x: 0,
+          y: pdfH,
+          scale: scaleToPdf,
+          color: rgb(fc.r, fc.g, fc.b),
+          opacity: Math.max(0, Math.min(1, stroke.fillOpacity ?? 0.25)),
+        });
+      }
+
+      if (stroke.isShape && (stroke.strokeStyle === 'dashed' || stroke.strokeStyle === 'dotted')) {
+        const centerPath = strokeToCenterlinePath(stroke);
+        if (!centerPath) continue;
+        const wPx = Math.max(
+          1.2,
+          mmToPx(stroke.widthMm) * (stroke.tool === 'highlighter' ? 2.2 : 1)
+        );
+        const dash = getStrokeDashArray(stroke.strokeStyle, stroke.widthMm).map(
+          (v) => v * scaleToPdf
+        );
+        pdfPage.drawSvgPath(centerPath, {
+          x: 0,
+          y: pdfH,
+          scale: scaleToPdf,
+          borderColor: rgb(c.r, c.g, c.b),
+          borderOpacity: effectiveOpacity,
+          borderWidth: wPx * scaleToPdf,
+          borderDashArray: dash,
+          borderLineCap: LineCapStyle.Round,
+        });
+        continue;
+      }
+
+      const svgPath = strokeToSvgPath(stroke);
+      if (!svgPath) continue;
 
       pdfPage.drawSvgPath(svgPath, {
         x: 0,

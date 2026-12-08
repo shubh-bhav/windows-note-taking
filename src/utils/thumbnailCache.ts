@@ -20,7 +20,7 @@ export function getStrokesDigest(strokes: Stroke[]): string {
   let hash = 2166136261;
   for (let i = 0; i < strokes.length; i++) {
     const s = strokes[i];
-    const token = `${s.id}:${s.color}:${s.widthMm}:${s.opacity}:${s.points.length}`;
+    const token = `${s.id}:${s.color}:${s.widthMm}:${s.opacity}:${s.points.length}:${s.fillColor ?? ''}:${s.fillOpacity ?? ''}:${s.strokeStyle ?? ''}:${s.locked ? 1 : 0}`;
     for (let j = 0; j < token.length; j++) {
       hash ^= token.charCodeAt(j);
       hash = Math.imul(hash, 16777619);

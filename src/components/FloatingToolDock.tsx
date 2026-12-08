@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookmarkPlus,
+  Camera,
   Check,
   ChevronUp,
+  ClipboardCopy,
   Copy,
   FileUp,
   Hand,
   ImagePlus,
   Lasso,
+  Maximize2,
   PanelBottom,
   PanelLeft,
   PanelTop,
@@ -18,6 +21,7 @@ import {
   Shapes,
   SlidersHorizontal,
   StickyNote,
+  TextCursorInput,
   Trash2,
   Undo2,
 } from 'lucide-react';
@@ -75,6 +79,7 @@ interface FloatingToolDockProps {
   onTriggerOpenPdf?: (fallbackClick: () => void) => void;
   isImportingPdf: boolean;
   selectedImageId: string | null;
+  selectedImageLocked?: boolean;
   onFinishImageEditing: () => void;
   onDeleteSelectedImage: () => void;
   selection: SelectionState | null;
@@ -85,6 +90,12 @@ interface FloatingToolDockProps {
   activePresetIndex: number;
   onApplyPenPreset: (index: number) => void;
   onSavePenPreset: (index: number) => void;
+  selectedPdfText?: string;
+  activePageHasPdf?: boolean;
+  onCopySelectedPdfText?: () => void;
+  onCaptureFullPageSnapshot?: () => void;
+  hiddenForFocus?: boolean;
+  fullscreenHeaderOffset?: boolean;
 }
 
 const STUDIO_SWATCHES = [
@@ -214,6 +225,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   onTriggerOpenPdf,
   isImportingPdf,
   selectedImageId,
+  selectedImageLocked = false,
   onFinishImageEditing,
   onDeleteSelectedImage,
   selection,
@@ -224,6 +236,12 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   activePresetIndex,
   onApplyPenPreset,
   onSavePenPreset,
+  selectedPdfText = '',
+  activePageHasPdf = false,
+  onCopySelectedPdfText,
+  onCaptureFullPageSnapshot,
+  hiddenForFocus = false,
+  fullscreenHeaderOffset = false,
 }) => {
   const [savingPresetSlot, setSavingPresetSlot] = useState(false);
   const [savedSlotNotice, setSavedSlotNotice] = useState<number | null>(null);
@@ -293,9 +311,15 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
 
   const wrapperPositionClass =
     anchor === 'top'
-      ? 'order-first relative z-30 shrink-0 mx-auto pt-1 pb-0 flex-col items-center'
+      ? hiddenForFocus
+        ? 'absolute z-30 top-1 left-1/2 -translate-x-1/2 flex-col items-center'
+        : fullscreenHeaderOffset
+          ? 'order-first relative z-30 shrink-0 mx-auto mt-12 pt-0.5 pb-0 flex-col items-center'
+          : 'order-first relative z-30 shrink-0 mx-auto pt-0.5 pb-0 flex-col items-center'
       : anchor === 'left'
-        ? 'absolute z-30 left-1.5 top-1/2 -translate-y-1/2 flex-row items-center'
+        ? fullscreenHeaderOffset
+          ? 'absolute z-30 left-1.5 top-[calc(50%+24px)] -translate-y-1/2 flex-row items-center'
+          : 'absolute z-30 left-1.5 top-1/2 -translate-y-1/2 flex-row items-center'
         : 'absolute z-30 bottom-1.5 left-1/2 -translate-x-1/2 flex-col-reverse items-center';
 
   const popoverPlacementClass =
@@ -312,19 +336,37 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
     Math.max(2, activeTool === 'highlighter' ? penWidthMm * 2.1 : penWidthMm * 2.6)
   );
 
+  const focusHideTransform =
+    anchor === 'top'
+      ? hiddenForFocus
+        ? '-translate-y-16 opacity-0 pointer-events-none'
+        : 'translate-y-0 opacity-100'
+      : anchor === 'left'
+        ? hiddenForFocus
+          ? '-translate-x-16 opacity-0 pointer-events-none'
+          : 'translate-x-0 opacity-100'
+        : hiddenForFocus
+          ? 'translate-y-16 opacity-0 pointer-events-none'
+          : 'translate-y-0 opacity-100';
+
   return (
     <div
       data-testid="floating-tool-dock-container"
       data-dock-anchor={anchor}
-      className={`flex pointer-events-none max-w-[calc(100%-16px)] ${wrapperPositionClass}`}
+      data-focus-hidden={hiddenForFocus ? 'true' : 'false'}
+      className={`flex pointer-events-none max-w-[calc(100%-16px)] ${wrapperPositionClass} transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${focusHideTransform}`}
     >
       {/* Main Floating Studio Dock */}
       <div
         role="toolbar"
         aria-label="Writing and annotation tools"
         data-testid="floating-tool-dock"
-        className={`pointer-events-auto flex ${
-          isVertical ? 'flex-col py-2 px-1.5 max-h-[calc(100vh-80px)] overflow-y-auto' : 'flex-row items-center px-2 py-1 max-w-full overflow-x-auto'
+        className={`${hiddenForFocus ? 'pointer-events-none' : 'pointer-events-auto'} flex ${
+          isVertical
+            ? `flex-col py-2 px-1.5 ${
+                fullscreenHeaderOffset ? 'max-h-[calc(100vh-76px)]' : 'max-h-[calc(100vh-36px)]'
+              } overflow-y-auto`
+            : 'flex-row items-center px-2 py-1 max-w-full overflow-x-auto'
         } gap-1.5 rounded-2xl bg-[var(--studio-dock-bg)] border border-[var(--studio-dock-border)] shadow-[var(--studio-dock-shadow)] transition-colors duration-150 vellum-scroll`}
       >
         {/* Undo / Redo */}
@@ -376,7 +418,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             aria-pressed={activeTool === 'fountain'}
             title="Fountain Pen (P) · Tap again for nib & color"
             onClick={() => handleToolTap('fountain')}
-            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
               activeTool === 'fountain'
                 ? `bg-[var(--studio-accent-soft)] text-zinc-900 dark:text-white ring-1 ring-[var(--studio-accent-ring)] ${
                     isVertical ? 'translate-x-1' : '-translate-y-1'
@@ -406,7 +448,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             aria-pressed={activeTool === 'ballpoint'}
             title="Ballpoint Pen (B) · Tap again for nib & color"
             onClick={() => handleToolTap('ballpoint')}
-            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
               activeTool === 'ballpoint'
                 ? `bg-[var(--studio-accent-soft)] text-zinc-900 dark:text-white ring-1 ring-[var(--studio-accent-ring)] ${
                     isVertical ? 'translate-x-1' : '-translate-y-1'
@@ -436,7 +478,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             aria-pressed={activeTool === 'highlighter'}
             title="Highlighter (H) · Tap again for width & color"
             onClick={() => handleToolTap('highlighter')}
-            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
               activeTool === 'highlighter'
                 ? `bg-amber-400/18 text-zinc-900 dark:text-white ring-1 ring-amber-400/55 ${
                     isVertical ? 'translate-x-1' : '-translate-y-1'
@@ -466,7 +508,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             aria-pressed={activeTool === 'eraser'}
             title="Eraser (E) · Tap again for eraser mode"
             onClick={() => handleToolTap('eraser')}
-            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
               activeTool === 'eraser'
                 ? `bg-rose-500/16 text-zinc-900 dark:text-white ring-1 ring-rose-500/50 ${
                     isVertical ? 'translate-x-1' : '-translate-y-1'
@@ -496,7 +538,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             aria-pressed={activeTool === 'shape'}
             title="Shapes Tool (S) · Drag line, box, circle, star, or axes"
             onClick={() => handleToolTap('shape')}
-            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
+            className={`relative w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
               activeTool === 'shape'
                 ? 'bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] shadow-sm'
                 : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
@@ -513,7 +555,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             aria-pressed={activeTool === 'lasso'}
             title="Lasso Select (L)"
             onClick={() => handleToolTap('lasso')}
-            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
+            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
               activeTool === 'lasso'
                 ? 'bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] shadow-sm'
                 : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
@@ -530,13 +572,47 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             aria-pressed={activeTool === 'pan'}
             title="Pan & Image Select (V / Space)"
             onClick={() => handleToolTap('pan')}
-            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
+            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
               activeTool === 'pan'
                 ? 'bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] shadow-sm'
                 : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
             }`}
           >
             <Hand className="w-4 h-4" />
+          </button>
+
+          {/* PDF Text Select */}
+          <button
+            type="button"
+            data-testid="dock-tool-textSelect"
+            aria-label="PDF Text Select (T)"
+            aria-pressed={activeTool === 'textSelect'}
+            title="Select & Copy PDF Text (T)"
+            onClick={() => handleToolTap('textSelect')}
+            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
+              activeTool === 'textSelect'
+                ? 'bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] shadow-sm'
+                : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
+            }`}
+          >
+            <TextCursorInput className="w-4 h-4" />
+          </button>
+
+          {/* Annotated Snapshot */}
+          <button
+            type="button"
+            data-testid="dock-tool-snapshot"
+            aria-label="Snapshot Region or Page (C)"
+            aria-pressed={activeTool === 'snapshot'}
+            title="Snapshot Page or Region with Annotations (C)"
+            onClick={() => handleToolTap('snapshot')}
+            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.94] ${
+              activeTool === 'snapshot'
+                ? 'bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] shadow-sm'
+                : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
+            }`}
+          >
+            <Camera className="w-4 h-4" />
           </button>
         </div>
 
@@ -817,7 +893,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           role="dialog"
           aria-label="Choose shape preset"
           data-testid="dock-shape-popover"
-          className={`pointer-events-auto ${popoverPlacementClass} ${
+          className={`studio-dock-sheet-enter pointer-events-auto ${popoverPlacementClass} ${
             isVertical ? 'w-[min(290px,calc(100vw-88px))]' : 'w-[290px] max-w-[calc(100vw-24px)]'
           } rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-2xl p-4 space-y-3`}
         >
@@ -875,7 +951,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           role="dialog"
           aria-label="Nib thickness and ink color"
           data-testid="dock-ink-popover"
-          className={`pointer-events-auto ${popoverPlacementClass} ${
+          className={`studio-dock-sheet-enter pointer-events-auto ${popoverPlacementClass} ${
             isVertical ? 'w-[min(310px,calc(100vw-88px))]' : 'w-[310px] max-w-[calc(100vw-24px)]'
           } rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-2xl p-4 space-y-3.5`}
         >
@@ -1030,7 +1106,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           role="dialog"
           aria-label="Eraser settings"
           data-testid="dock-eraser-popover"
-          className={`pointer-events-auto ${popoverPlacementClass} ${
+          className={`studio-dock-sheet-enter pointer-events-auto ${popoverPlacementClass} ${
             isVertical ? 'w-[min(280px,calc(100vw-88px))]' : 'w-[280px] max-w-[calc(100vw-24px)]'
           } rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-2xl p-4 space-y-3`}
         >
@@ -1137,7 +1213,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           className={`pointer-events-auto ${popoverPlacementClass} flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-xl`}
         >
           <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-            Image selected
+            {selectedImageLocked ? 'Image locked' : 'Image selected'}
           </span>
           <button
             type="button"
@@ -1151,11 +1227,66 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           <button
             type="button"
             aria-label="Delete selected image"
+            disabled={selectedImageLocked}
+            title={selectedImageLocked ? 'Unlock image to delete' : 'Delete selected image'}
             onClick={onDeleteSelectedImage}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 text-xs font-medium text-rose-600 dark:text-rose-400"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 disabled:opacity-35 disabled:cursor-not-allowed text-xs font-medium text-rose-600 dark:text-rose-400"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>Delete</span>
+          </button>
+        </div>
+      )}
+
+      {/* Contextual Floating Bar: PDF Text Select & Copy */}
+      {activeTool === 'textSelect' && !openPopover && (
+        <div
+          data-testid="dock-text-select-bar"
+          className={`studio-dock-sheet-enter pointer-events-auto ${popoverPlacementClass} flex items-center gap-2.5 px-3 py-1.5 rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-xl max-w-[calc(100vw-24px)]`}
+        >
+          <span className="text-xs text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+            {selectedPdfText ? (
+              <span className="font-mono text-[11px] tabular-nums">
+                {selectedPdfText.length} chars selected
+              </span>
+            ) : activePageHasPdf ? (
+              'Drag across PDF text to select'
+            ) : (
+              'Open a PDF page to select text'
+            )}
+          </span>
+          <button
+            type="button"
+            data-testid="copy-selected-text-btn"
+            disabled={!selectedPdfText}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onCopySelectedPdfText?.()}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed text-[var(--studio-accent-fg)] text-xs font-semibold transition-colors whitespace-nowrap"
+          >
+            <ClipboardCopy className="w-3.5 h-3.5" />
+            <span>Copy Text</span>
+          </button>
+        </div>
+      )}
+
+      {/* Contextual Floating Bar: Snapshot Capture */}
+      {activeTool === 'snapshot' && !openPopover && (
+        <div
+          data-testid="dock-snapshot-bar"
+          className={`studio-dock-sheet-enter pointer-events-auto ${popoverPlacementClass} flex items-center gap-2.5 px-3 py-1.5 rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-xl max-w-[calc(100vw-24px)]`}
+        >
+          <span className="text-xs text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+            Drag region on page
+          </span>
+          <div className="h-4 w-px bg-zinc-200 dark:bg-white/[0.08]" />
+          <button
+            type="button"
+            data-testid="snapshot-full-page-btn"
+            onClick={() => onCaptureFullPageSnapshot?.()}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold transition-colors whitespace-nowrap"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span>Full Page</span>
           </button>
         </div>
       )}

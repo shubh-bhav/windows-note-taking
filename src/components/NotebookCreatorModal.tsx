@@ -1,5 +1,15 @@
 import React, { useMemo } from 'react';
-import { Grid3x3, LayoutTemplate, Plus, Rows3, Square, X } from 'lucide-react';
+import {
+  BookOpenCheck,
+  CalendarClock,
+  Compass,
+  Grid3x3,
+  LayoutTemplate,
+  Plus,
+  Rows3,
+  Square,
+  X,
+} from 'lucide-react';
 import {
   NotebookCoverId,
   NotebookFolder,
@@ -23,6 +33,9 @@ const TEMPLATE_OPTIONS: Array<StudioSelectOption<PageTemplate>> = [
   { value: 'ruled', label: 'Ruled Lines', icon: <Rows3 className="w-3.5 h-3.5" /> },
   { value: 'grid', label: 'Square Grid', icon: <Grid3x3 className="w-3.5 h-3.5" /> },
   { value: 'cornell', label: 'Cornell Notes', icon: <LayoutTemplate className="w-3.5 h-3.5" /> },
+  { value: 'planner', label: 'Daily Planner', icon: <CalendarClock className="w-3.5 h-3.5" /> },
+  { value: 'engineering', label: 'Engineering Grid', icon: <Compass className="w-3.5 h-3.5" /> },
+  { value: 'study', label: 'Study Recall', icon: <BookOpenCheck className="w-3.5 h-3.5" /> },
   { value: 'blank', label: 'Blank Page', icon: <Square className="w-3.5 h-3.5" /> },
 ];
 

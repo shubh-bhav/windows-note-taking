@@ -328,6 +328,83 @@
   -webkit-user-select: none;
 }
 
+/* Lazy PDF.js TextLayer overlay rendered strictly during Text Select mode */
+.lekhan-pdf-text-layer {
+  color-scheme: only light;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: auto;
+  cursor: text;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.lekhan-pdf-text-layer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.lekhan-pdf-text-layer > :not(.markedContent),
+.lekhan-pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.lekhan-pdf-text-layer .markedContent {
+  display: contents;
+}
+
+.lekhan-pdf-text-layer span[role='img'] {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.lekhan-pdf-text-layer ::selection {
+  background: rgba(217, 119, 6, 0.3);
+  background: color-mix(in srgb, var(--studio-accent) 34%, transparent);
+  color: transparent;
+}
+
+.lekhan-pdf-text-layer br::selection {
+  background: transparent;
+}
+
+.lekhan-pdf-text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lekhan-pdf-text-layer.selecting .endOfContent {
+  top: 0;
+}
+
 button:focus-visible,
 [role="button"]:focus-visible,
 input:focus-visible,
@@ -335,6 +412,36 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--studio-accent-ring);
   outline-offset: 1px;
+}
+
+@keyframes studioSheetEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes studioDockSheetEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.studio-sheet-enter {
+  animation: studioSheetEnter 165ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.studio-dock-sheet-enter {
+  animation: studioDockSheetEnter 165ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

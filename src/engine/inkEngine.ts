@@ -516,6 +516,7 @@ export function strokePointsToSvgPath(
 }
 
 const path2dCache = new WeakMap<Stroke, Path2D>();
+const centerPath2dCache = new WeakMap<Stroke, Path2D>();
 
 /**
  * Converts a stroke's variable-width outline polygon into a smooth quadratic-Bezier SVG path string.
@@ -553,8 +554,31 @@ export function strokeToPath2D(stroke: Stroke): Path2D | null {
   return path2d;
 }
 
+function strokeToCenterlinePath2D(stroke: Stroke): Path2D | null {
+  if (typeof Path2D === 'undefined') return null;
+  const cached = centerPath2dCache.get(stroke);
+  if (cached) return cached;
+  const d = strokeToCenterlinePath(stroke);
+  if (!d) return null;
+  const path2d = new Path2D(d);
+  centerPath2dCache.set(stroke, path2d);
+  return path2d;
+}
+
+function isClosedVectorShape(stroke: Stroke): boolean {
+  return (
+    Boolean(stroke.isShape) &&
+    (stroke.shapeType === 'rectangle' ||
+      stroke.shapeType === 'circle' ||
+      stroke.shapeType === 'triangle' ||
+      stroke.shapeType === 'diamond' ||
+      stroke.shapeType === 'star')
+  );
+}
+
 /**
- * Draws a single vector stroke onto a 2D canvas using its cached Path2D outline.
+ * Draws a single vector stroke onto a 2D canvas using its cached Path2D outline,
+ * plus optional shape interior fills and dashed/dotted border styles.
  */
 export function drawStrokeOnCanvas(
   ctx: CanvasRenderingContext2D,
@@ -562,6 +586,53 @@ export function drawStrokeOnCanvas(
   isSelected = false,
   overrideOpacity?: number
 ): void {
+  if (
+    isClosedVectorShape(stroke) &&
+    stroke.fillColor &&
+    (stroke.fillOpacity ?? 0.25) > 0 &&
+    stroke.points.length >= 3
+  ) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+    for (let i = 1; i < stroke.points.length; i++) {
+      ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+    }
+    ctx.closePath();
+    ctx.globalAlpha = clamp(stroke.fillOpacity ?? 0.25, 0, 1);
+    ctx.fillStyle = stroke.fillColor;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (stroke.isShape && (stroke.strokeStyle === 'dashed' || stroke.strokeStyle === 'dotted')) {
+    const centerPath = strokeToCenterlinePath2D(stroke);
+    if (centerPath) {
+      const wPx = Math.max(1.2, mmToPx(stroke.widthMm) * (stroke.tool === 'highlighter' ? 2.2 : 1));
+      const dash =
+        stroke.strokeStyle === 'dashed'
+          ? [Math.max(8, wPx * 3.2), Math.max(5, wPx * 2.0)]
+          : [0.1, Math.max(4.5, wPx * 2.0)];
+      ctx.save();
+      ctx.globalAlpha = clamp(overrideOpacity ?? stroke.opacity, 0, 1);
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = wPx;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash(dash);
+      ctx.stroke(centerPath);
+      if (isSelected) {
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = stroke.tool === 'highlighter' ? 1.5 : 1.2;
+        ctx.stroke(centerPath);
+      }
+      ctx.restore();
+      return;
+    }
+  }
+
   const path2d = strokeToPath2D(stroke);
   if (!path2d) return;
   ctx.globalAlpha = clamp(overrideOpacity ?? stroke.opacity, 0, 1);
@@ -1088,6 +1159,7 @@ export function eraseStrokesByStroke(
 ): { strokes: Stroke[]; changed: boolean } {
   let changed = false;
   const next = strokes.filter((s) => {
+    if (s.locked) return true;
     if (highlighterOnly && s.tool !== 'highlighter') return true;
     if (doesCircleTouchStroke(s, cx, cy, eraserRadius)) {
       changed = true;
@@ -1138,6 +1210,10 @@ export function eraseStrokesPrecision(
   const result: Stroke[] = [];
 
   for (const stroke of strokes) {
+    if (stroke.locked) {
+      result.push(stroke);
+      continue;
+    }
     if (highlighterOnly && stroke.tool !== 'highlighter') {
       result.push(stroke);
       continue;
@@ -1260,7 +1336,7 @@ export function isStrokeInLasso(
   polygon: Vec2[],
   polygonBounds?: BoundingBox
 ): boolean {
-  if (polygon.length < 3 || stroke.points.length === 0) return false;
+  if (stroke.locked || polygon.length < 3 || stroke.points.length === 0) return false;
   const pBounds = polygonBounds ?? getPointsBounds(polygon);
   if (!boundsOverlap(getStrokeBoundsCached(stroke), pBounds)) {
     return false;
@@ -1278,7 +1354,7 @@ export function isStrokeInLasso(
 }
 
 export function isImageInLasso(image: PageImage, polygon: Vec2[]): boolean {
-  if (polygon.length < 3) return false;
+  if (image.locked || polygon.length < 3) return false;
   const center = { x: image.x + image.width * 0.5, y: image.y + image.height * 0.5 };
   if (isPointInPolygon(center, polygon)) return true;
   const corners: Vec2[] = [
