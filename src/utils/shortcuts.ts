@@ -18,6 +18,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ['P'], label: 'Fountain Pen' },
       { keys: ['B'], label: 'Ballpoint Pen' },
       { keys: ['H'], label: 'Highlighter' },
+      { keys: ['X'], label: 'Cycle active pen 3-ink colors', detail: '1 / 2 / 3 for direct ink' },
       { keys: ['S'], label: 'Shapes Tool' },
       { keys: ['E'], label: 'Eraser' },
       { keys: ['L'], label: 'Lasso Select' },
@@ -68,6 +69,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
 ];
 
 export const XP_PEN_RECOMMENDED_TIPS: string[] = [
+  'Map one XP-Pen Express Key to X to cycle your active pen across its 3 ink colors with a single press (no popup needed).',
   'Map lower stylus button to Right-Click (for quick Paste & Text Box menu) and upper stylus button to Pen/Eraser.',
   'Enable Windows Ink inside the XP-Pen PenTablet app so Fountain Pen pressure works smoothly in Chrome and Edge.',
 ];

@@ -43,6 +43,7 @@ import {
   PageTemplate,
   PageText,
   PageTheme,
+  PenToolKind,
   RulerState,
   SelectionState,
   ShapeKind,
@@ -96,10 +97,26 @@ import {
 } from './utils/storage';
 import {
   DEFAULT_PEN_PRESETS,
+  InkToolKind,
   PenPreset,
+  PenQuickInkState,
+  PenQuickInks,
+  QuickInkSlotIndex,
+  ToolInkMap,
+  createDefaultPenQuickInkState,
+  createDefaultToolInks,
+  cyclePenQuickInk,
   findMatchingPresetIndex,
+  getInkColorName,
+  isInkToolKind,
+  isPenTool,
   normalizePenPresets,
+  normalizePenQuickInkState,
+  normalizeToolInks,
+  selectPenQuickInkSlot,
+  setPenQuickInkSlotColor,
   updatePenPresetSlot,
+  updateToolInk,
 } from './utils/penPresets';
 import {
   SidebarViewMode,
@@ -140,14 +157,24 @@ export default function App() {
   const erasePageSnapshotRef = useRef<NotePage | null>(null);
   const transformPageSnapshotRef = useRef<NotePage | null>(null);
 
-  // Tool state
+  // Tool state (each pen & shape retains its own independent ink color, width & opacity)
   const [activeTool, setActiveTool] = useState<ToolKind>('fountain');
   const [activeShapeKind, setActiveShapeKind] = useState<ShapeKind>('rectangle');
-  const [penColor, setPenColor] = useState<string>('#22d3ee');
-  const [penWidthMm, setPenWidthMm] = useState<number>(1.0);
-  const lastPenWidthRef = useRef<number>(1.0);
-  const lastHighlighterWidthRef = useRef<number>(5.5);
-  const [penOpacity, setPenOpacity] = useState<number>(1.0);
+  const [toolInks, setToolInks] = useState<ToolInkMap>(() => createDefaultToolInks());
+  const [penQuickInks, setPenQuickInks] = useState<PenQuickInkState>(() =>
+    createDefaultPenQuickInkState()
+  );
+  const penQuickInksRef = useRef<PenQuickInkState>(penQuickInks);
+  penQuickInksRef.current = penQuickInks;
+  const lastInkToolRef = useRef<InkToolKind>('fountain');
+  const lastPenToolRef = useRef<PenToolKind>('fountain');
+  const activeInkTool: InkToolKind = isInkToolKind(activeTool)
+    ? activeTool
+    : lastInkToolRef.current;
+  const activeInk = toolInks[activeInkTool];
+  const penColor = activeInk.color;
+  const penWidthMm = activeInk.widthMm;
+  const penOpacity = activeInk.opacity;
   const [shapeSnapEnabled, setShapeSnapEnabled] = useState<boolean>(true);
   const [eraserMode, setEraserMode] = useState<EraserMode>('stroke');
   const [eraserSizePx, setEraserSizePx] = useState<number>(16);
@@ -192,6 +219,13 @@ export default function App() {
     detail?: string;
     previewDataUrl?: string;
   } | null>(null);
+  const [inkCycleHud, setInkCycleHud] = useState<{
+    pen: PenToolKind;
+    slotIndex: QuickInkSlotIndex;
+    color: string;
+    slots: PenQuickInks;
+  } | null>(null);
+  const inkHudTimerRef = useRef<number | null>(null);
   const [selectedPdfText, setSelectedPdfText] = useState<string>('');
   const selectedPdfTextRef = useRef<string>('');
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -361,6 +395,8 @@ export default function App() {
         const lastActiveId = await getMeta<string>('activeNotebookId');
         const savedViewMode = await getMeta<SidebarViewMode>('sidebarViewMode');
         const savedPenPresets = await getMeta<PenPreset[]>('penPresets');
+        const savedToolInks = await getMeta<ToolInkMap>('toolInks');
+        const savedQuickInks = await getMeta<PenQuickInkState>('penQuickInks');
         const savedFolders = await getMeta<NotebookFolder[]>('notebookFolders');
         const savedDockAnchor = await getMeta<DockAnchor>('toolDockAnchor');
         const savedStudioTheme = await getMeta<string>('studioTheme');
@@ -398,6 +434,17 @@ export default function App() {
         if (savedPenPresets) {
           setPenPresets(normalizePenPresets(savedPenPresets));
         }
+        const hydratedToolInks = savedToolInks
+          ? normalizeToolInks(savedToolInks)
+          : createDefaultToolInks();
+        if (savedToolInks) {
+          setToolInks(hydratedToolInks);
+        }
+        if (savedQuickInks || savedToolInks) {
+          const normalizedQuick = normalizePenQuickInkState(savedQuickInks, hydratedToolInks);
+          penQuickInksRef.current = normalizedQuick;
+          setPenQuickInks(normalizedQuick);
+        }
         if (
           savedDockAnchor === 'bottom' ||
           savedDockAnchor === 'left' ||
@@ -429,6 +476,9 @@ export default function App() {
     init();
     return () => {
       mounted = false;
+      if (inkHudTimerRef.current !== null) {
+        window.clearTimeout(inkHudTimerRef.current);
+      }
     };
   }, []);
 
@@ -740,14 +790,37 @@ export default function App() {
     });
   }, []);
 
-  const handleSelectTool = useCallback((tool: ToolKind) => {
-    setActiveTool(tool);
-    if (tool === 'highlighter') {
-      setPenWidthMm(lastHighlighterWidthRef.current);
-      setPenColor((c) => (c === '#0f172a' || c === '#f8fafc' ? '#fde047' : c));
-    } else if (tool === 'fountain' || tool === 'ballpoint' || tool === 'shape') {
-      setPenWidthMm(lastPenWidthRef.current);
+  useEffect(() => {
+    if (isInkToolKind(activeTool)) {
+      lastInkToolRef.current = activeTool;
     }
+    if (isPenTool(activeTool)) {
+      lastPenToolRef.current = activeTool;
+    }
+  }, [activeTool]);
+
+  const showInkCycleHud = useCallback(
+    (pen: PenToolKind, slotIndex: QuickInkSlotIndex, color: string, slots: PenQuickInks) => {
+      setInkCycleHud({ pen, slotIndex, color, slots });
+      if (inkHudTimerRef.current !== null) {
+        window.clearTimeout(inkHudTimerRef.current);
+      }
+      inkHudTimerRef.current = window.setTimeout(() => {
+        setInkCycleHud(null);
+        inkHudTimerRef.current = null;
+      }, 1100);
+    },
+    []
+  );
+
+  const handleSelectTool = useCallback((tool: ToolKind) => {
+    if (isInkToolKind(tool)) {
+      lastInkToolRef.current = tool;
+    }
+    if (isPenTool(tool)) {
+      lastPenToolRef.current = tool;
+    }
+    setActiveTool(tool);
     if (tool !== 'lasso') {
       setSelection(null);
     }
@@ -767,13 +840,97 @@ export default function App() {
     }
   }, []);
 
+  const handleChangePenColor = useCallback(
+    (color: string) => {
+      const targetTool: InkToolKind = isInkToolKind(activeTool)
+        ? activeTool
+        : lastInkToolRef.current;
+      setToolInks((prev) => {
+        const next = updateToolInk(prev, targetTool, { color });
+        setMeta('toolInks', next).catch(() => {});
+        return next;
+      });
+      if (isPenTool(targetTool)) {
+        const currentQuick = penQuickInksRef.current;
+        const activeSlot = currentQuick.activeSlot[targetTool] ?? 0;
+        const nextQuick = setPenQuickInkSlotColor(currentQuick, targetTool, activeSlot, color);
+        penQuickInksRef.current = nextQuick;
+        setPenQuickInks(nextQuick);
+        setMeta('penQuickInks', nextQuick).catch(() => {});
+      }
+    },
+    [activeTool]
+  );
+
+  const handleSelectQuickInkSlot = useCallback(
+    (slotIndex: QuickInkSlotIndex) => {
+      const targetPen: PenToolKind = isPenTool(activeTool)
+        ? activeTool
+        : lastPenToolRef.current;
+      if (!isPenTool(activeTool)) {
+        lastInkToolRef.current = targetPen;
+        lastPenToolRef.current = targetPen;
+        setActiveTool(targetPen);
+      }
+      const res = selectPenQuickInkSlot(penQuickInksRef.current, targetPen, slotIndex);
+      penQuickInksRef.current = res.state;
+      setPenQuickInks(res.state);
+      setMeta('penQuickInks', res.state).catch(() => {});
+      setToolInks((prev) => {
+        const next = updateToolInk(prev, targetPen, { color: res.color });
+        setMeta('toolInks', next).catch(() => {});
+        return next;
+      });
+      showInkCycleHud(targetPen, res.slotIndex, res.color, res.state.slots[targetPen]);
+    },
+    [activeTool, showInkCycleHud]
+  );
+
+  const handleCycleActivePenInk = useCallback(() => {
+    const targetPen: PenToolKind = isPenTool(activeTool)
+      ? activeTool
+      : lastPenToolRef.current;
+    if (!isPenTool(activeTool)) {
+      lastInkToolRef.current = targetPen;
+      lastPenToolRef.current = targetPen;
+      setActiveTool(targetPen);
+    }
+    const res = cyclePenQuickInk(penQuickInksRef.current, targetPen);
+    penQuickInksRef.current = res.state;
+    setPenQuickInks(res.state);
+    setMeta('penQuickInks', res.state).catch(() => {});
+    setToolInks((prev) => {
+      const next = updateToolInk(prev, targetPen, { color: res.color });
+      setMeta('toolInks', next).catch(() => {});
+      return next;
+    });
+    showInkCycleHud(targetPen, res.slotIndex, res.color, res.state.slots[targetPen]);
+  }, [activeTool, showInkCycleHud]);
+
   const handleChangeWidthMm = useCallback(
     (mm: number) => {
-      const clamped =
-        activeTool === 'highlighter' ? clamp(mm, 2.0, 10) : clamp(mm, 0.6, 5.0);
-      if (activeTool === 'highlighter') lastHighlighterWidthRef.current = clamped;
-      else lastPenWidthRef.current = clamped;
-      setPenWidthMm(clamped);
+      const targetTool: InkToolKind = isInkToolKind(activeTool)
+        ? activeTool
+        : lastInkToolRef.current;
+      setToolInks((prev) => {
+        const next = updateToolInk(prev, targetTool, { widthMm: mm });
+        setMeta('toolInks', next).catch(() => {});
+        return next;
+      });
+    },
+    [activeTool]
+  );
+
+  const handleChangePenOpacity = useCallback(
+    (opacity: number) => {
+      const targetTool: InkToolKind = isInkToolKind(activeTool)
+        ? activeTool
+        : lastInkToolRef.current;
+      setToolInks((prev) => {
+        const next = updateToolInk(prev, targetTool, { opacity });
+        setMeta('toolInks', next).catch(() => {});
+        return next;
+      });
     },
     [activeTool]
   );
@@ -788,15 +945,28 @@ export default function App() {
     (slotIndex: number) => {
       const preset = penPresets[slotIndex];
       if (!preset) return;
-      if (preset.tool === 'highlighter') {
-        lastHighlighterWidthRef.current = preset.widthMm;
-      } else {
-        lastPenWidthRef.current = preset.widthMm;
-      }
+      lastInkToolRef.current = preset.tool;
+      lastPenToolRef.current = preset.tool;
       setActiveTool(preset.tool);
-      setPenColor(preset.color);
-      setPenWidthMm(preset.widthMm);
-      setPenOpacity(preset.opacity);
+      setToolInks((prev) => {
+        const next = updateToolInk(prev, preset.tool, {
+          color: preset.color,
+          widthMm: preset.widthMm,
+          opacity: preset.opacity,
+        });
+        setMeta('toolInks', next).catch(() => {});
+        return next;
+      });
+      const currentQuick = penQuickInksRef.current;
+      const matchedSlot = currentQuick.slots[preset.tool].findIndex(
+        (c) => c.trim().toLowerCase() === preset.color.trim().toLowerCase()
+      );
+      if (matchedSlot === 0 || matchedSlot === 1 || matchedSlot === 2) {
+        const synced = selectPenQuickInkSlot(currentQuick, preset.tool, matchedSlot).state;
+        penQuickInksRef.current = synced;
+        setPenQuickInks(synced);
+        setMeta('penQuickInks', synced).catch(() => {});
+      }
       setSelection(null);
       setSelectedImageId(null);
       setSelectedShapeId(null);
@@ -2388,7 +2558,13 @@ export default function App() {
         if (k === 'p') handleSelectTool('fountain');
         else if (k === 'b') handleSelectTool('ballpoint');
         else if (k === 'h') handleSelectTool('highlighter');
-        else if (k === 's') handleSelectTool('shape');
+        else if (k === 'x') {
+          e.preventDefault();
+          handleCycleActivePenInk();
+        } else if (k === '1' || k === '2' || k === '3') {
+          e.preventDefault();
+          handleSelectQuickInkSlot((Number(k) - 1) as QuickInkSlotIndex);
+        } else if (k === 's') handleSelectTool('shape');
         else if (k === 'e') handleSelectTool('eraser');
         else if (k === 'l') handleSelectTool('lasso');
         else if (k === 'v') handleSelectTool('pan');
@@ -2435,6 +2611,8 @@ export default function App() {
     handleRedo,
     handleFitWidth,
     handleSelectTool,
+    handleCycleActivePenInk,
+    handleSelectQuickInkSlot,
     handleToggleRuler,
     handleToggleZoomBox,
     handleToggleSpreadView,
@@ -3814,11 +3992,15 @@ export default function App() {
             activeShapeKind={activeShapeKind}
             onChangeShapeKind={setActiveShapeKind}
             penColor={penColor}
-            onChangeColor={setPenColor}
+            onChangeColor={handleChangePenColor}
             penWidthMm={penWidthMm}
             onChangeWidthMm={handleChangeWidthMm}
             penOpacity={penOpacity}
-            onChangeOpacity={setPenOpacity}
+            onChangeOpacity={handleChangePenOpacity}
+            toolInks={toolInks}
+            penQuickInks={penQuickInks}
+            onSelectQuickInkSlot={handleSelectQuickInkSlot}
+            onCycleQuickInk={handleCycleActivePenInk}
             shapeSnapEnabled={shapeSnapEnabled}
             onToggleShapeSnap={handleToggleShapeSnap}
             eraserMode={eraserMode}
@@ -4024,6 +4206,45 @@ export default function App() {
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Brief 1-Second Ink Switch HUD for Screenless Tablets (XP-Pen X Button) */}
+      {inkCycleHud && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="ink-cycle-hud"
+          className={`pointer-events-none fixed ${
+            isFullscreen ? 'top-4' : 'top-[76px]'
+          } left-1/2 -translate-x-1/2 z-[65] flex items-center gap-2.5 px-3.5 py-1.5 rounded-2xl bg-[var(--studio-popover-bg)] backdrop-blur-xl border border-[var(--studio-border)] shadow-xl text-xs`}
+        >
+          <span className="font-display font-semibold text-zinc-900 dark:text-zinc-100">
+            {inkCycleHud.pen === 'fountain'
+              ? 'Fountain'
+              : inkCycleHud.pen === 'ballpoint'
+                ? 'Ballpoint'
+                : 'Highlighter'}
+          </span>
+          <span aria-hidden="true" className="text-zinc-400">
+            ·
+          </span>
+          <div className="flex items-center gap-1.5" aria-hidden="true">
+            {inkCycleHud.slots.map((slotColor, idx) => (
+              <span
+                key={`hud-slot-${idx}`}
+                style={{ backgroundColor: slotColor }}
+                className={`rounded-full border transition-transform ${
+                  idx === inkCycleHud.slotIndex
+                    ? 'w-3.5 h-3.5 ring-2 ring-[var(--studio-accent)] ring-offset-1 ring-offset-white dark:ring-offset-[#151b26] border-zinc-400 scale-110'
+                    : 'w-2.5 h-2.5 border-black/20 dark:border-white/25 opacity-60'
+                }`}
+              />
+            ))}
+          </div>
+          <span className="font-mono text-[11px] tabular-nums text-zinc-600 dark:text-zinc-300">
+            Ink {inkCycleHud.slotIndex + 1}/3 · {getInkColorName(inkCycleHud.color)}
+          </span>
         </div>
       )}
 

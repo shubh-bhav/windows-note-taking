@@ -16,6 +16,7 @@ import {
   PanelTop,
   PenTool,
   Redo2,
+  RefreshCw,
   Ruler,
   ScanSearch,
   Shapes,
@@ -25,8 +26,21 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { DockAnchor, EraserMode, SelectionState, ShapeKind, ToolKind } from '../types/notebook';
-import { PenPreset } from '../utils/penPresets';
+import {
+  DockAnchor,
+  EraserMode,
+  PenToolKind,
+  SelectionState,
+  ShapeKind,
+  ToolKind,
+} from '../types/notebook';
+import {
+  PenPreset,
+  PenQuickInkState,
+  QuickInkSlotIndex,
+  ToolInkMap,
+  getInkColorName,
+} from '../utils/penPresets';
 
 export type DockPopoverKind = 'ink' | 'eraser' | 'shape' | null;
 
@@ -56,6 +70,10 @@ interface FloatingToolDockProps {
   onChangeWidthMm: (mm: number) => void;
   penOpacity: number;
   onChangeOpacity: (op: number) => void;
+  toolInks?: ToolInkMap;
+  penQuickInks?: PenQuickInkState;
+  onSelectQuickInkSlot?: (slot: QuickInkSlotIndex) => void;
+  onCycleQuickInk?: () => void;
   shapeSnapEnabled: boolean;
   onToggleShapeSnap: () => void;
   eraserMode: EraserMode;
@@ -116,12 +134,23 @@ const FountainNibGlyph: React.FC<{ color: string; active: boolean }> = ({ color,
     {/* Nib tip */}
     <path
       d="M14 2L9 13h10L14 2z"
-      fill={active ? color : 'currentColor'}
-      opacity={active ? 1 : 0.72}
+      fill={color}
+      stroke="currentColor"
+      strokeOpacity={0.22}
+      strokeWidth={0.6}
+      opacity={active ? 1 : 0.84}
     />
     <line x1="14" y1="3" x2="14" y2="10" stroke="#0f172a" strokeWidth="1" opacity="0.55" />
     {/* Collar band */}
-    <rect x="8.5" y="13" width="11" height="3" rx="1" fill={active ? color : 'currentColor'} opacity="0.9" />
+    <rect
+      x="8.5"
+      y="13"
+      width="11"
+      height="3"
+      rx="1"
+      fill={color}
+      opacity={active ? 0.92 : 0.72}
+    />
     {/* Tapered barrel */}
     <path
       d="M8.5 16h11l1.5 14H7L8.5 16z"
@@ -133,9 +162,24 @@ const FountainNibGlyph: React.FC<{ color: string; active: boolean }> = ({ color,
 
 const BallpointGlyph: React.FC<{ color: string; active: boolean }> = ({ color, active }) => (
   <svg viewBox="0 0 28 32" className="w-6 h-7" aria-hidden="true">
-    <path d="M14 2.5l-3.5 9.5h7L14 2.5z" fill={active ? color : 'currentColor'} opacity={active ? 1 : 0.75} />
-    <circle cx="14" cy="2.5" r="1.4" fill={active ? color : 'currentColor'} />
-    <rect x="9.5" y="12" width="9" height="2.5" rx="0.8" fill={active ? color : 'currentColor'} />
+    <path
+      d="M14 2.5l-3.5 9.5h7L14 2.5z"
+      fill={color}
+      stroke="currentColor"
+      strokeOpacity={0.22}
+      strokeWidth={0.5}
+      opacity={active ? 1 : 0.84}
+    />
+    <circle cx="14" cy="2.5" r="1.4" fill={color} opacity={active ? 1 : 0.88} />
+    <rect
+      x="9.5"
+      y="12"
+      width="9"
+      height="2.5"
+      rx="0.8"
+      fill={color}
+      opacity={active ? 0.95 : 0.72}
+    />
     <rect x="9.5" y="14.5" width="9" height="15.5" rx="2" fill="currentColor" opacity={active ? 0.85 : 0.32} />
   </svg>
 );
@@ -144,8 +188,11 @@ const HighlighterGlyph: React.FC<{ color: string; active: boolean }> = ({ color,
   <svg viewBox="0 0 28 32" className="w-6 h-7" aria-hidden="true">
     <path
       d="M10.5 4.5l7-2v7.5h-7V4.5z"
-      fill={active ? color : '#fbbf24'}
-      opacity={active ? 0.95 : 0.7}
+      fill={color}
+      stroke="currentColor"
+      strokeOpacity={0.22}
+      strokeWidth={0.5}
+      opacity={active ? 0.95 : 0.82}
     />
     <rect
       x="8"
@@ -153,8 +200,8 @@ const HighlighterGlyph: React.FC<{ color: string; active: boolean }> = ({ color,
       width="12"
       height="3.5"
       rx="1"
-      fill={active ? color : 'currentColor'}
-      opacity="0.85"
+      fill={color}
+      opacity={active ? 0.88 : 0.68}
     />
     <rect
       x="7.5"
@@ -202,6 +249,10 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   onChangeWidthMm,
   penOpacity,
   onChangeOpacity,
+  toolInks,
+  penQuickInks,
+  onSelectQuickInkSlot,
+  onCycleQuickInk,
   shapeSnapEnabled,
   onToggleShapeSnap,
   eraserMode,
@@ -250,6 +301,10 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
 
   const isInkTool =
     activeTool === 'fountain' || activeTool === 'ballpoint' || activeTool === 'highlighter';
+  const activePenKind: PenToolKind | null = isInkTool ? (activeTool as PenToolKind) : null;
+  const activeQuickSlots = activePenKind && penQuickInks ? penQuickInks.slots[activePenKind] : null;
+  const activeQuickSlotIndex =
+    activePenKind && penQuickInks ? penQuickInks.activeSlot[activePenKind] : 0;
 
   useEffect(() => {
     if (!isInkTool && savingPresetSlot) {
@@ -426,7 +481,10 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
                 : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
             }`}
           >
-            <FountainNibGlyph color={penColor} active={activeTool === 'fountain'} />
+            <FountainNibGlyph
+              color={toolInks?.fountain.color ?? penColor}
+              active={activeTool === 'fountain'}
+            />
             {activeTool === 'fountain' && (
               <ChevronUp
                 className={`w-2 h-2 text-[var(--studio-accent-text)] absolute ${
@@ -456,7 +514,10 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
                 : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
             }`}
           >
-            <BallpointGlyph color={penColor} active={activeTool === 'ballpoint'} />
+            <BallpointGlyph
+              color={toolInks?.ballpoint.color ?? penColor}
+              active={activeTool === 'ballpoint'}
+            />
             {activeTool === 'ballpoint' && (
               <ChevronUp
                 className={`w-2 h-2 text-[var(--studio-accent-text)] absolute ${
@@ -486,7 +547,10 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
                 : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
             }`}
           >
-            <HighlighterGlyph color={penColor} active={activeTool === 'highlighter'} />
+            <HighlighterGlyph
+              color={toolInks?.highlighter.color ?? penColor}
+              active={activeTool === 'highlighter'}
+            />
             {activeTool === 'highlighter' && (
               <ChevronUp
                 className={`w-2 h-2 text-amber-500 absolute ${
@@ -652,6 +716,51 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
               )}
               <SlidersHorizontal className="w-3 h-3 opacity-70 shrink-0" />
             </button>
+          )}
+
+          {isInkTool && activeQuickSlots && onSelectQuickInkSlot && onCycleQuickInk && (
+            <div
+              data-testid="quick-ink-bar"
+              aria-label="Active pen 3 quick ink colors"
+              className={`flex ${
+                isVertical ? 'flex-col' : 'flex-row'
+              } items-center gap-0.5 bg-[var(--studio-dock-well)] rounded-xl p-0.5 border border-[var(--studio-dock-border)] shrink-0`}
+            >
+              {activeQuickSlots.map((slotColor, slotIdx) => {
+                const isSlotActive = activeQuickSlotIndex === slotIdx;
+                return (
+                  <button
+                    key={`quick-ink-${slotIdx}`}
+                    type="button"
+                    data-testid={`quick-ink-slot-${slotIdx}`}
+                    aria-pressed={isSlotActive}
+                    aria-label={`Ink ${slotIdx + 1}: ${getInkColorName(slotColor)}`}
+                    title={`Ink ${slotIdx + 1}: ${getInkColorName(slotColor)} (Key ${slotIdx + 1})`}
+                    onClick={() => onSelectQuickInkSlot(slotIdx as QuickInkSlotIndex)}
+                    className="w-6 h-7 rounded-lg flex items-center justify-center hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors shrink-0"
+                  >
+                    <span
+                      style={{ backgroundColor: slotColor }}
+                      className={`w-3 h-3 rounded-full border transition-transform ${
+                        isSlotActive
+                          ? 'scale-110 ring-2 ring-[var(--studio-accent)] ring-offset-1 ring-offset-white dark:ring-offset-[#151b26] border-zinc-400'
+                          : 'border-black/20 dark:border-white/25 opacity-80'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                data-testid="quick-ink-cycle-btn"
+                aria-label="Cycle 3 ink colors for current pen (X)"
+                title="Cycle 3 ink colors for current pen (X · XP-Pen Button)"
+                onClick={onCycleQuickInk}
+                className="w-6 h-7 rounded-lg flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors shrink-0"
+              >
+                <RefreshCw className="w-3 h-3" />
+              </button>
+            </div>
           )}
 
           {activeTool === 'eraser' && (
@@ -1041,8 +1150,46 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             </div>
           </div>
 
-          {/* Curated Color Swatches + Custom Color */}
-          <div className="pt-2 border-t border-[var(--studio-border)] space-y-2">
+          {/* Active Pen 3 Quick Inks + Curated Color Swatches */}
+          <div className="pt-2 border-t border-[var(--studio-border)] space-y-2.5">
+            {activeQuickSlots && onSelectQuickInkSlot && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    Quick 3 Inks · Tap slot then pick color
+                  </span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-[var(--studio-elevated)] border border-[var(--studio-border)] font-mono text-[10px] text-[var(--studio-accent-text)]">
+                    X
+                  </kbd>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {activeQuickSlots.map((slotColor, slotIdx) => {
+                    const isSlotActive = activeQuickSlotIndex === slotIdx;
+                    return (
+                      <button
+                        key={`popover-quick-slot-${slotIdx}`}
+                        type="button"
+                        data-testid={`popover-quick-slot-${slotIdx}`}
+                        aria-pressed={isSlotActive}
+                        onClick={() => onSelectQuickInkSlot(slotIdx as QuickInkSlotIndex)}
+                        className={`py-1.5 px-2 rounded-xl flex items-center justify-center gap-1.5 text-[11px] font-mono border transition-colors ${
+                          isSlotActive
+                            ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] border-[var(--studio-accent-ring)] font-semibold'
+                            : 'bg-[var(--studio-elevated)] border-[var(--studio-border)] text-zinc-600 dark:text-zinc-300 hover:opacity-90'
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/20 dark:border-white/25 shrink-0"
+                          style={{ backgroundColor: slotColor }}
+                        />
+                        <span>Ink {slotIdx + 1}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                 Ink Color
