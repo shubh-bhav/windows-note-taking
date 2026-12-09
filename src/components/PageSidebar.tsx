@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bookmark,
+  ChevronDown,
   Copy,
   FilePlus2,
   FileUp,
@@ -28,6 +29,7 @@ interface PageSidebarProps {
   onToggleBookmark: (pageId: string) => void;
   onSelectPage: (pageId: string) => void;
   onAddBlankPage: () => void;
+  onOpenTemplatePicker: (anchorEl: HTMLElement) => void;
   onAppendPdfFile: (file: File) => void;
   onTriggerAddPdf?: (fallbackClick: () => void) => void;
   onDuplicatePage: (pageId: string) => void;
@@ -445,6 +447,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
   onToggleBookmark,
   onSelectPage,
   onAddBlankPage,
+  onOpenTemplatePicker,
   onAppendPdfFile,
   onTriggerAddPdf,
   onDuplicatePage,
@@ -508,7 +511,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
     <aside
       data-testid="page-sidebar"
       aria-label="Page Thumbnails & Navigation"
-      className="w-[244px] shrink-0 h-full flex flex-col border-r border-[var(--studio-border)] bg-[var(--studio-sidebar)] transition-colors duration-150 z-20"
+      className="w-[256px] shrink-0 h-full flex flex-col border-r border-[var(--studio-border)] bg-[var(--studio-sidebar)] transition-colors duration-150 z-20"
     >
       {/* Pages Navigator Header */}
       <div className="px-3.5 py-2.5 space-y-2 border-b border-[var(--studio-border)]">
@@ -580,7 +583,7 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="flex items-stretch gap-1.5">
           <button
             type="button"
             data-testid="sidebar-add-pdf"
@@ -592,9 +595,9 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
               if (onTriggerAddPdf) onTriggerAddPdf(fallback);
               else fallback();
             }}
-            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--studio-elevated)] border border-[var(--studio-border)] hover:opacity-90 disabled:opacity-50 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[38px] flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--studio-elevated)] border border-[var(--studio-border)] hover:opacity-90 disabled:opacity-50 text-zinc-700 dark:text-zinc-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
           >
-            <FileUp className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
+            <FileUp className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
             <span>Add PDF</span>
           </button>
           <input
@@ -609,14 +612,38 @@ export const PageSidebar: React.FC<PageSidebarProps> = React.memo(({
               e.target.value = '';
             }}
           />
-          <button
-            type="button"
-            onClick={onAddBlankPage}
-            className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 shadow-sm"
+          <div
+            data-testid="sidebar-add-page-split"
+            className="min-h-[38px] flex-1 min-w-0 flex items-stretch rounded-lg bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] shadow-sm border border-black/10 dark:border-white/15"
           >
-            <FilePlus2 className="w-3.5 h-3.5" />
-            <span>Add Page</span>
-          </button>
+            <button
+              type="button"
+              data-testid="sidebar-add-page"
+              title="Add matching page after current page"
+              onClick={onAddBlankPage}
+              className="flex-1 min-w-0 flex items-center justify-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-l-[7px] hover:bg-[var(--studio-accent-hover)] text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Add Page</span>
+            </button>
+            <span
+              aria-hidden="true"
+              className="w-px my-1.5 bg-current opacity-25 shrink-0"
+            />
+            <button
+              type="button"
+              data-testid="sidebar-add-template-trigger"
+              aria-label="Insert template page or starter kit"
+              title="Insert template page or starter kit"
+              onClick={(e) => {
+                const container = e.currentTarget.parentElement ?? e.currentTarget;
+                onOpenTemplatePicker(container);
+              }}
+              className="w-8 py-1.5 rounded-r-[7px] flex items-center justify-center hover:bg-[var(--studio-accent-hover)] transition-colors shrink-0"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 

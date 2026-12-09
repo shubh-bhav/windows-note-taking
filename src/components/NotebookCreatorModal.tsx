@@ -1,12 +1,17 @@
 import React, { useMemo } from 'react';
 import {
+  BookHeart,
   BookOpenCheck,
   CalendarClock,
+  CalendarDays,
+  CheckSquare,
+  ClipboardList,
   Compass,
   Grid3x3,
   LayoutTemplate,
   Plus,
   Rows3,
+  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -34,6 +39,10 @@ const TEMPLATE_OPTIONS: Array<StudioSelectOption<PageTemplate>> = [
   { value: 'grid', label: 'Square Grid', icon: <Grid3x3 className="w-3.5 h-3.5" /> },
   { value: 'cornell', label: 'Cornell Notes', icon: <LayoutTemplate className="w-3.5 h-3.5" /> },
   { value: 'planner', label: 'Daily Planner', icon: <CalendarClock className="w-3.5 h-3.5" /> },
+  { value: 'weekly', label: 'Weekly Spread', icon: <CalendarDays className="w-3.5 h-3.5" /> },
+  { value: 'journal', label: 'Daily Journal', icon: <BookHeart className="w-3.5 h-3.5" /> },
+  { value: 'habit', label: 'Habit Tracker', icon: <CheckSquare className="w-3.5 h-3.5" /> },
+  { value: 'meeting', label: 'Meeting Notes', icon: <ClipboardList className="w-3.5 h-3.5" /> },
   { value: 'engineering', label: 'Engineering Grid', icon: <Compass className="w-3.5 h-3.5" /> },
   { value: 'study', label: 'Study Recall', icon: <BookOpenCheck className="w-3.5 h-3.5" /> },
   { value: 'blank', label: 'Blank Page', icon: <Square className="w-3.5 h-3.5" /> },
@@ -78,6 +87,7 @@ interface NotebookCreatorModalProps {
   folders: NotebookFolder[];
   onSubmit: (e: React.FormEvent) => void;
   onCancel: () => void;
+  onBrowseTemplates?: () => void;
 }
 
 export const NotebookCreatorModal: React.FC<NotebookCreatorModalProps> = ({
@@ -100,6 +110,7 @@ export const NotebookCreatorModal: React.FC<NotebookCreatorModalProps> = ({
   folders,
   onSubmit,
   onCancel,
+  onBrowseTemplates,
 }) => {
   const themeOptions = useMemo<Array<StudioSelectOption<PageTheme>>>(
     () => [
@@ -154,18 +165,31 @@ export const NotebookCreatorModal: React.FC<NotebookCreatorModalProps> = ({
       data-testid="bookshelf-creator-panel"
       className="p-5 rounded-2xl bg-[var(--studio-card)] border border-[var(--studio-accent-ring)] shadow-sm space-y-4"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100">
           Create New Notebook
         </h3>
-        <button
-          type="button"
-          aria-label="Cancel notebook creation"
-          onClick={onCancel}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06]"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          {onBrowseTemplates && (
+            <button
+              type="button"
+              data-testid="creator-browse-templates-btn"
+              onClick={onBrowseTemplates}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--studio-accent-soft)] hover:opacity-90 text-[var(--studio-accent-text)] text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Ready-Made Templates</span>
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Cancel notebook creation"
+            onClick={onCancel}
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-white/[0.06]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       <form onSubmit={onSubmit} className="grid grid-cols-1 lg:grid-cols-[170px_1fr] gap-5 items-start">

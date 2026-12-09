@@ -8,6 +8,7 @@ import {
   FilePlus2,
   FileUp,
   ImagePlus,
+  Layers,
   Maximize2,
   MousePointer,
   Scissors,
@@ -57,6 +58,7 @@ interface CanvasContextMenuProps {
   onDuplicateSelection: () => void;
   onDeleteSelection: () => void;
   onAddBlankPage: () => void;
+  onOpenTemplatePicker: (info: { clientX: number; clientY: number; pageId: string }) => void;
   onFitWidth: () => void;
 }
 
@@ -89,6 +91,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onDuplicateSelection,
   onDeleteSelection,
   onAddBlankPage,
+  onOpenTemplatePicker,
   onFitWidth,
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -490,6 +493,26 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
         <span className="flex items-center gap-2">
           <FilePlus2 className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400" />
           <span>Add Blank Page</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="ctx-insert-template"
+        onClick={() => {
+          onOpenTemplatePicker({
+            clientX: menu.clientX,
+            clientY: menu.clientY,
+            pageId: menu.pageId,
+          });
+          onClose();
+        }}
+        className={itemClass}
+      >
+        <span className="flex items-center gap-2">
+          <Layers className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
+          <span>Insert Template or Kit...</span>
         </span>
       </button>
 

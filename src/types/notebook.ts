@@ -9,6 +9,10 @@ export type PageTemplate =
   | 'dotted'
   | 'cornell'
   | 'planner'
+  | 'weekly'
+  | 'journal'
+  | 'habit'
+  | 'meeting'
   | 'engineering'
   | 'study';
 export type PageTheme = 'pitch-black' | 'dark-slate' | 'warm-paper' | 'pure-white' | 'custom';

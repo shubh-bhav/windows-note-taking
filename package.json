@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist release server.js",
     "lint": "tsc --noEmit",
+    "test": "tsx --test src/engine/*.test.ts src/utils/*.test.ts electron/*.test.ts",
     "electron:build": "node electron/build-renderer.mjs",
     "electron:dist:win": "node electron/build-renderer.mjs && electron-builder --win --x64 --publish never --config electron-builder.yml"
   },

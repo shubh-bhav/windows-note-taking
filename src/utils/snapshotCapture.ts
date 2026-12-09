@@ -4,8 +4,12 @@ import { getPagePalette, isDarkPageTheme } from './pageColor';
 import { getCornellLayout } from './pageSizes';
 import {
   getEngineeringLayout,
+  getHabitLayout,
+  getJournalLayout,
+  getMeetingLayout,
   getPlannerLayout,
   getStudyLayout,
+  getWeeklyLayout,
   resolvePageMarginPx,
   resolvePageSpacingPx,
 } from './pageTemplates';
@@ -304,6 +308,183 @@ function drawPaperTemplate(ctx: CanvasRenderingContext2D, page: NotePage): void 
       ctx.lineTo(rightX + rightW, y);
       ctx.stroke();
     }
+  } else if (page.template === 'weekly') {
+    const wk = getWeeklyLayout(page.width, page.height, spacingPx);
+    ctx.strokeStyle = palette.margin;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(wk.pad, wk.headerY);
+    ctx.lineTo(page.width - wk.pad, wk.headerY);
+    ctx.stroke();
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('WEEKLY PLANNER', wk.pad, wk.headerY - 14);
+    ctx.font = '600 10px system-ui, sans-serif';
+    ctx.fillText('WEEK OF', page.width - wk.pad - 170, wk.headerY - 14);
+    wk.cells.forEach((cell, idx) => {
+      ctx.strokeStyle = idx === 7 ? palette.margin : palette.line;
+      ctx.lineWidth = idx === 7 ? 1.2 : 1;
+      ctx.strokeRect(cell.x, cell.y, cell.w, cell.h);
+      ctx.strokeStyle = palette.line;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(cell.x, cell.y + 24);
+      ctx.lineTo(cell.x + cell.w, cell.y + 24);
+      ctx.stroke();
+      ctx.fillStyle = palette.text;
+      ctx.font = '700 9.5px system-ui, sans-serif';
+      ctx.fillText(cell.label, cell.x + 10, cell.y + 16);
+      const lineStartY = cell.y + 30;
+      const lineCount = Math.max(1, Math.floor((cell.y + cell.h - 10 - lineStartY) / wk.lineStep));
+      ctx.strokeStyle = palette.line;
+      ctx.lineWidth = 0.75;
+      for (let li = 0; li < lineCount; li++) {
+        const ly = lineStartY + (li + 1) * wk.lineStep * 0.88;
+        if (ly >= cell.y + cell.h - 6) break;
+        ctx.beginPath();
+        ctx.moveTo(cell.x + 10, ly);
+        ctx.lineTo(cell.x + cell.w - 10, ly);
+        ctx.stroke();
+      }
+    });
+  } else if (page.template === 'journal') {
+    const jrn = getJournalLayout(page.width, page.height, spacingPx);
+    const innerW = page.width - jrn.pad * 2;
+    const leftCardW = (innerW - 14) * 0.5;
+    const rightCardX = jrn.pad + leftCardW + 14;
+    const promptTop = jrn.headerY + 14;
+    const promptH = Math.max(80, jrn.promptBottomY - promptTop);
+    ctx.strokeStyle = palette.margin;
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.moveTo(jrn.pad, jrn.headerY);
+    ctx.lineTo(page.width - jrn.pad, jrn.headerY);
+    ctx.stroke();
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('DAILY JOURNAL', jrn.pad, jrn.headerY - 14);
+    ctx.font = '600 10px system-ui, sans-serif';
+    ctx.fillText('DATE', jrn.splitX - 30, jrn.headerY - 14);
+    ctx.fillText('MOOD', page.width - jrn.pad - 122, jrn.headerY - 14);
+    ctx.strokeStyle = palette.line;
+    ctx.lineWidth = 1;
+    for (let m = 0; m < 5; m++) {
+      ctx.beginPath();
+      ctx.arc(page.width - jrn.pad - 72 + m * 16, jrn.headerY - 18, 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeRect(jrn.pad, promptTop, leftCardW, promptH);
+    ctx.strokeRect(rightCardX, promptTop, leftCardW, promptH);
+    ctx.fillText('MORNING INTENTIONS', jrn.pad + 12, promptTop + 20);
+    ctx.fillText('THREE GRATITUDES', rightCardX + 12, promptTop + 20);
+    const promptLineCount = Math.max(2, Math.floor((promptH - 32) / jrn.lineStep));
+    for (let i = 0; i < promptLineCount; i++) {
+      const y = promptTop + 42 + i * jrn.lineStep;
+      if (y >= jrn.promptBottomY - 6) break;
+      ctx.beginPath();
+      ctx.moveTo(jrn.pad + 12, y);
+      ctx.lineTo(jrn.pad + leftCardW - 12, y);
+      ctx.moveTo(rightCardX + 26, y);
+      ctx.lineTo(rightCardX + leftCardW - 12, y);
+      ctx.stroke();
+    }
+    ctx.fillText('REFLECTION & THOUGHTS', jrn.pad, jrn.reflectionTopY + 14);
+    const reflStart = jrn.reflectionTopY + 34;
+    const reflCount = Math.max(2, Math.floor((jrn.reflectionBottomY - reflStart - 8) / jrn.lineStep));
+    for (let i = 0; i < reflCount; i++) {
+      const y = reflStart + i * jrn.lineStep;
+      ctx.beginPath();
+      ctx.moveTo(jrn.pad, y);
+      ctx.lineTo(page.width - jrn.pad, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = palette.margin;
+    ctx.strokeRect(jrn.pad, jrn.eveningTopY, innerW, Math.max(40, page.height - jrn.pad - jrn.eveningTopY));
+    ctx.fillText('EVENING WINS & TAKEAWAYS', jrn.pad + 12, jrn.eveningTopY + 20);
+    const eveStart = jrn.eveningTopY + 34;
+    const eveCount = Math.max(1, Math.floor((page.height - jrn.pad - eveStart - 6) / jrn.lineStep));
+    ctx.strokeStyle = palette.line;
+    for (let i = 0; i < eveCount; i++) {
+      const y = eveStart + i * jrn.lineStep;
+      ctx.beginPath();
+      ctx.moveTo(jrn.pad + 12, y);
+      ctx.lineTo(page.width - jrn.pad - 12, y);
+      ctx.stroke();
+    }
+  } else if (page.template === 'habit') {
+    const hab = getHabitLayout(page.width, page.height, spacingPx);
+    const gridW = page.width - hab.pad * 2;
+    const gridH = hab.gridBottomY - hab.gridTopY;
+    const dayStartX = hab.pad + hab.habitColW;
+    ctx.strokeStyle = palette.margin;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(hab.pad, hab.headerY);
+    ctx.lineTo(page.width - hab.pad, hab.headerY);
+    ctx.stroke();
+    ctx.strokeRect(hab.pad, hab.gridTopY, gridW, gridH);
+    ctx.beginPath();
+    ctx.moveTo(dayStartX, hab.gridTopY);
+    ctx.lineTo(dayStartX, hab.gridBottomY);
+    ctx.stroke();
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('HABIT & WELLNESS TRACKER', hab.pad, hab.headerY - 14);
+    ctx.font = '600 9.5px system-ui, sans-serif';
+    ctx.fillText('DAILY HABIT', hab.pad + 8, hab.gridTopY - 9);
+    ctx.strokeStyle = palette.line;
+    ctx.lineWidth = 0.8;
+    for (let r = 0; r < hab.rowCount - 1; r++) {
+      const y = hab.gridTopY + (r + 1) * hab.rowH;
+      ctx.beginPath();
+      ctx.moveTo(hab.pad, y);
+      ctx.lineTo(page.width - hab.pad, y);
+      ctx.stroke();
+    }
+    for (let d = 1; d < hab.days; d++) {
+      const x = dayStartX + d * hab.dayColW;
+      ctx.beginPath();
+      ctx.moveTo(x, hab.gridTopY);
+      ctx.lineTo(x, hab.gridBottomY);
+      ctx.stroke();
+    }
+    const bottomH = Math.max(60, page.height - hab.pad - hab.notesTopY);
+    const leftBottomW = Math.max(80, hab.notesSplitX - hab.pad - 14);
+    const rightBottomX = hab.notesSplitX + 14;
+    const rightBottomW = Math.max(80, page.width - hab.pad - rightBottomX);
+    ctx.strokeRect(hab.pad, hab.notesTopY, leftBottomW, bottomH);
+    ctx.strokeRect(rightBottomX, hab.notesTopY, rightBottomW, bottomH);
+  } else if (page.template === 'meeting') {
+    const mtg = getMeetingLayout(page.width, page.height, spacingPx);
+    const innerW = page.width - mtg.pad * 2;
+    ctx.strokeStyle = palette.margin;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(mtg.pad, mtg.headerY);
+    ctx.lineTo(page.width - mtg.pad, mtg.headerY);
+    ctx.moveTo(mtg.pad, mtg.agendaBottomY);
+    ctx.lineTo(page.width - mtg.pad, mtg.agendaBottomY);
+    ctx.stroke();
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('MEETING NOTES', mtg.pad, mtg.headerY - 14);
+    ctx.strokeStyle = palette.line;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(mtg.pad, mtg.metaBottomY);
+    ctx.lineTo(page.width - mtg.pad, mtg.metaBottomY);
+    ctx.stroke();
+    const noteLines = Math.max(2, Math.floor((mtg.actionsTopY - 12 - (mtg.notesTopY + 28)) / mtg.lineStep));
+    for (let i = 0; i < noteLines; i++) {
+      const y = mtg.notesTopY + 34 + i * mtg.lineStep;
+      ctx.beginPath();
+      ctx.moveTo(mtg.pad, y);
+      ctx.lineTo(page.width - mtg.pad, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = palette.margin;
+    ctx.strokeRect(mtg.pad, mtg.actionsTopY, innerW, Math.max(60, page.height - mtg.pad - mtg.actionsTopY));
+    ctx.fillText('ACTION ITEMS', mtg.pad + 12, mtg.actionsTopY + 18);
   } else if (page.template === 'study') {
     const study = getStudyLayout(page.width, page.height, spacingPx);
     const lineCount = Math.max(

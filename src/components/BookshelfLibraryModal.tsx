@@ -19,6 +19,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -48,6 +49,7 @@ import {
 } from '../utils/bookshelf';
 import { collectAllBookmarkedPages } from '../utils/studioLogic';
 import { PageOrientation, PageSizeId, getDimensionsForPreset } from '../utils/pageSizes';
+import { NOTEBOOK_PRESETS, NotebookPreset } from '../utils/notebookPresets';
 import { StorageLocationStatus, openDocumentWithFolderPreference } from '../utils/storage';
 import { CoverPickerModal } from './CoverPickerModal';
 import { LekhanLogo, LekhanWordmark } from './LekhanLogo';
@@ -55,6 +57,7 @@ import { NotebookCoverArt } from './NotebookCoverArt';
 import { NotebookCreatorModal } from './NotebookCreatorModal';
 import { StudioSelect, StudioSelectOption } from './StudioSelect';
 import { StudioThemePicker } from './StudioThemePicker';
+import { TemplateGallerySection } from './TemplateGallerySection';
 
 interface BookshelfLibraryModalProps {
   isOpen: boolean;
@@ -73,6 +76,18 @@ interface BookshelfLibraryModalProps {
     pageSize?: { width: number; height: number },
     coverId?: NotebookCoverId,
     folderId?: string | null
+  ) => void;
+  onCreatePresetNotebook: (
+    preset: NotebookPreset,
+    options?: {
+      title?: string;
+      theme?: PageTheme;
+      customBgColor?: string;
+      folderId?: string | null;
+      coverId?: NotebookCoverId;
+      pageSizeId?: PageSizeId;
+      orientation?: PageOrientation;
+    }
   ) => void;
   onRenameNotebookById: (id: string, title: string) => void;
   onToggleStarNotebook: (id: string) => void;
@@ -120,6 +135,7 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
   onSelectNotebook,
   onSelectNotebookPage,
   onCreateNotebook,
+  onCreatePresetNotebook,
   onRenameNotebookById,
   onToggleStarNotebook,
   onUpdateNotebookMeta,
@@ -146,13 +162,14 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
   studioTheme,
   onChangeStudioTheme,
 }) => {
-  const [filter, setFilter] = useState<BookshelfFilter>('all');
+  const [filter, setFilter] = useState<BookshelfFilter | 'templates'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<BookshelfSort>('updated');
   const [viewLayout, setViewLayout] = useState<'grid' | 'list'>('grid');
   const [dashboardThemeOpen, setDashboardThemeOpen] = useState(false);
 
   const [creatorOpen, setCreatorOpen] = useState(false);
+  const [activePresetForCreator, setActivePresetForCreator] = useState<NotebookPreset | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newTemplate, setNewTemplate] = useState<PageTemplate>('dotted');
   const [newTheme, setNewTheme] = useState<PageTheme>('pitch-black');
@@ -193,11 +210,13 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
 
   const visibleNotebooks = useMemo(
     () =>
-      filterAndSortNotebooks(notebooks, {
-        filter,
-        searchQuery,
-        sortBy,
-      }),
+      filter === 'templates'
+        ? []
+        : filterAndSortNotebooks(notebooks, {
+            filter,
+            searchQuery,
+            sortBy,
+          }),
     [notebooks, filter, searchQuery, sortBy]
   );
 
@@ -266,19 +285,44 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
     : null;
 
   const activeFilterHeading =
-    filter === 'all'
-      ? 'All Notebooks'
-      : filter === 'starred'
-        ? 'Starred Notebooks'
-        : filter === 'bookmarks'
-          ? 'Bookmarks'
-          : filter === 'pdf'
-            ? 'PDF Notebooks'
-            : filter === 'trash'
-              ? 'Trash'
-              : folderMap.get(filter.folderId)?.name ?? 'Folder';
+    filter === 'templates'
+      ? 'Ready-Made Templates & Kits'
+      : filter === 'all'
+        ? 'All Notebooks'
+        : filter === 'starred'
+          ? 'Starred Notebooks'
+          : filter === 'bookmarks'
+            ? 'Bookmarks'
+            : filter === 'pdf'
+              ? 'PDF Notebooks'
+              : filter === 'trash'
+                ? 'Trash'
+                : folderMap.get(filter.folderId)?.name ?? 'Folder';
 
   const handleOpenCreator = () => {
+    setActivePresetForCreator(null);
+    setNewFolderId(typeof filter === 'object' ? filter.folderId : '');
+    setCreatorOpen(true);
+  };
+
+  const handleUsePresetDirect = (preset: NotebookPreset, themeOverride?: PageTheme) => {
+    onCreatePresetNotebook(preset, {
+      theme: themeOverride,
+      folderId: typeof filter === 'object' ? filter.folderId : null,
+    });
+    setCreatorOpen(false);
+    setActivePresetForCreator(null);
+    onClose();
+  };
+
+  const handleCustomizePreset = (preset: NotebookPreset, themeOverride?: PageTheme) => {
+    setActivePresetForCreator(preset);
+    setNewTitle(preset.title);
+    setNewTemplate(preset.defaultTemplate);
+    setNewTheme(themeOverride ?? preset.defaultTheme);
+    setNewPageSizeId(preset.pageSizeId);
+    setNewOrientation(preset.orientation);
+    setNewCoverId(preset.coverId);
     setNewFolderId(typeof filter === 'object' ? filter.folderId : '');
     setCreatorOpen(true);
   };
@@ -286,16 +330,29 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     const title = newTitle.trim() || 'Untitled Notebook';
-    onCreateNotebook(
-      title,
-      newTemplate,
-      newTheme,
-      newTheme === 'custom' ? newCustomColor : undefined,
-      resolvedDims,
-      newCoverId,
-      newFolderId || null
-    );
+    if (activePresetForCreator) {
+      onCreatePresetNotebook(activePresetForCreator, {
+        title,
+        theme: newTheme,
+        customBgColor: newTheme === 'custom' ? newCustomColor : undefined,
+        coverId: newCoverId,
+        folderId: newFolderId || null,
+        pageSizeId: newPageSizeId,
+        orientation: newOrientation,
+      });
+    } else {
+      onCreateNotebook(
+        title,
+        newTemplate,
+        newTheme,
+        newTheme === 'custom' ? newCustomColor : undefined,
+        resolvedDims,
+        newCoverId,
+        newFolderId || null
+      );
+    }
     setNewTitle('');
+    setActivePresetForCreator(null);
     setCreatorOpen(false);
     onClose();
   };
@@ -465,6 +522,28 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                 </span>
                 <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
                   {folderCounts.pdf}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="bookshelf-filter-templates"
+                onClick={() => {
+                  setCreatorOpen(false);
+                  setFilter('templates');
+                }}
+                className={`w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center justify-between text-xs font-medium transition-colors ${
+                  filter === 'templates'
+                    ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] font-semibold'
+                    : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-900/[0.04] dark:hover:bg-white/[0.05]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Sparkles className="w-4 h-4 text-[var(--studio-accent-text)] shrink-0" />
+                  <span>Templates &amp; Kits</span>
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-zinc-400 dark:text-zinc-500">
+                  {NOTEBOOK_PRESETS.length}
                 </span>
               </button>
 
@@ -976,11 +1055,13 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                   {activeFilterHeading}
                 </h1>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                  {filter === 'bookmarks'
-                    ? `${bookmarkedPages.length} bookmarked ${bookmarkedPages.length === 1 ? 'page' : 'pages'} across ${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'}`
-                    : filter === 'trash'
-                      ? `${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'} in Trash · Auto-purged after ${TRASH_RETENTION_DAYS} days`
-                      : `${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'} shown · Active: ${activeNotebook.title}`}
+                  {filter === 'templates'
+                    ? `${NOTEBOOK_PRESETS.length} curated starter notebooks ready to open and customize`
+                    : filter === 'bookmarks'
+                      ? `${bookmarkedPages.length} bookmarked ${bookmarkedPages.length === 1 ? 'page' : 'pages'} across ${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'}`
+                      : filter === 'trash'
+                        ? `${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'} in Trash · Auto-purged after ${TRASH_RETENTION_DAYS} days`
+                        : `${visibleNotebooks.length} ${visibleNotebooks.length === 1 ? 'notebook' : 'notebooks'} shown · Active: ${activeNotebook.title}`}
                 </p>
               </div>
 
@@ -1057,6 +1138,21 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                     <FileDown className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
                     <span>Selective PDF Export</span>
                   </button>
+
+                  {filter !== 'templates' && (
+                    <button
+                      type="button"
+                      data-testid="bookshelf-templates-btn"
+                      onClick={() => {
+                        setCreatorOpen(false);
+                        setFilter('templates');
+                      }}
+                      className="min-h-[40px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--studio-card)] border border-[var(--studio-border)] hover:border-[var(--studio-accent-ring)] text-xs font-medium text-zinc-800 dark:text-zinc-100 transition-colors whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--studio-accent-text)]" />
+                      <span>Templates</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1143,7 +1239,10 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                 title={newTitle}
                 onChangeTitle={setNewTitle}
                 template={newTemplate}
-                onChangeTemplate={setNewTemplate}
+                onChangeTemplate={(tpl) => {
+                  setActivePresetForCreator(null);
+                  setNewTemplate(tpl);
+                }}
                 theme={newTheme}
                 onChangeTheme={setNewTheme}
                 customColor={newCustomColor}
@@ -1158,7 +1257,15 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                 onChangeFolderId={setNewFolderId}
                 folders={folders}
                 onSubmit={handleCreate}
-                onCancel={() => setCreatorOpen(false)}
+                onCancel={() => {
+                  setActivePresetForCreator(null);
+                  setCreatorOpen(false);
+                }}
+                onBrowseTemplates={() => {
+                  setActivePresetForCreator(null);
+                  setCreatorOpen(false);
+                  setFilter('templates');
+                }}
               />
             )}
 
@@ -1210,8 +1317,14 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
               </section>
             )}
 
-            {/* Trash View (30-Day Soft-Delete Recovery) */}
-            {filter === 'trash' ? (
+            {/* Ready-Made Templates Gallery */}
+            {filter === 'templates' ? (
+              <TemplateGallerySection
+                searchQuery={searchQuery}
+                onUsePreset={handleUsePresetDirect}
+                onCustomizePreset={handleCustomizePreset}
+              />
+            ) : filter === 'trash' ? (
               visibleNotebooks.length === 0 ? (
                 <div
                   data-testid="bookshelf-trash-empty"

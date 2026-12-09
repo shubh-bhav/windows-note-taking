@@ -48,6 +48,7 @@ function createMainWindow() {
     height: 860,
     minWidth: 720,
     minHeight: 540,
+    show: false,
     title: 'Lekhan',
     backgroundColor: '#110d08',
     autoHideMenuBar: true,
@@ -58,6 +59,18 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) {
+      win.show();
+    }
+  });
+
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit' && !win.isDestroyed()) {
+      win.reload();
+    }
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -104,13 +117,14 @@ if (!gotSingleInstanceLock) {
 
     protocol.handle(APP_SCHEME, async (request) => {
       const filePath = resolveAppAssetPath(DIST_DIR, request.url);
+      const isImmutableAsset = filePath.includes(`${path.sep}assets${path.sep}`);
       try {
         const data = await fs.promises.readFile(filePath);
         return new Response(data, {
           status: 200,
           headers: {
             'content-type': getAssetMimeType(filePath),
-            'cache-control': 'no-cache',
+            'cache-control': isImmutableAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
           },
         });
       } catch {
@@ -121,6 +135,20 @@ if (!gotSingleInstanceLock) {
     const storageConfigPath = path.join(app.getPath('userData'), 'storage-config.json');
     let customFolderPath = readStorageConfig(storageConfigPath).customFolderPath;
     let folderStore = customFolderPath ? createFolderStorage(customFolderPath) : null;
+    let isQuittingWithFlush = false;
+
+    app.on('before-quit', (event) => {
+      if (folderStore && !isQuittingWithFlush) {
+        event.preventDefault();
+        isQuittingWithFlush = true;
+        folderStore
+          .flushAll()
+          .catch(() => {})
+          .finally(() => {
+            app.quit();
+          });
+      }
+    });
 
     const getActiveStore = () => {
       if (!folderStore) {

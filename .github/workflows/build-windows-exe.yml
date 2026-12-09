@@ -1,4 +1,4 @@
-name: Build Windows Installer (.exe)
+name: Lekan Final Build v1
 
 on:
   push:
@@ -21,20 +21,23 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Type-check app
         run: npm run lint
+
+      - name: Run unit tests
+        run: npm test
 
       - name: Build Windows .exe installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run electron:dist:win
 
-      - name: Upload Lekhan-Setup.exe
+      - name: Upload Lekan Final Build v1
         uses: actions/upload-artifact@v5
         with:
-          name: Lekhan-Windows-Installer
-          path: release/Lekhan-Setup.exe
+          name: Lekan Final Build v1
+          path: release/Lekan-Final-Build-v1-Setup.exe
           if-no-files-found: error
           retention-days: 90

@@ -108,6 +108,47 @@ export const TemplateMiniGlyph: React.FC<{ template: PageTemplate; className?: s
       </svg>
     );
   }
+  if (template === 'weekly') {
+    return (
+      <svg viewBox="0 0 18 18" className={className} aria-hidden="true">
+        <rect x="2.5" y="2.5" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <line x1="2.5" y1="5.5" x2="15.5" y2="5.5" stroke="currentColor" strokeWidth="1" />
+        <line x1="9" y1="5.5" x2="9" y2="15.5" stroke="currentColor" strokeWidth="1" />
+        <line x1="2.5" y1="8.8" x2="15.5" y2="8.8" stroke="currentColor" strokeWidth="0.85" />
+        <line x1="2.5" y1="12.2" x2="15.5" y2="12.2" stroke="currentColor" strokeWidth="0.85" />
+      </svg>
+    );
+  }
+  if (template === 'journal') {
+    return (
+      <svg viewBox="0 0 18 18" className={className} aria-hidden="true">
+        <rect x="2.5" y="2.5" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <rect x="4" y="4.5" width="4.4" height="3.5" rx="0.7" fill="none" stroke="currentColor" strokeWidth="0.95" />
+        <rect x="9.6" y="4.5" width="4.4" height="3.5" rx="0.7" fill="none" stroke="currentColor" strokeWidth="0.95" />
+        <line x1="4" y1="10.5" x2="14" y2="10.5" stroke="currentColor" strokeWidth="1" />
+        <line x1="4" y1="13" x2="14" y2="13" stroke="currentColor" strokeWidth="1" />
+      </svg>
+    );
+  }
+  if (template === 'habit') {
+    return (
+      <svg viewBox="0 0 18 18" className={className} aria-hidden="true">
+        <rect x="2.5" y="3" width="13" height="12" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M6.5 3v12M9.5 3v12M12.5 3v12M2.5 7h13M2.5 11h13" stroke="currentColor" strokeWidth="0.8" />
+      </svg>
+    );
+  }
+  if (template === 'meeting') {
+    return (
+      <svg viewBox="0 0 18 18" className={className} aria-hidden="true">
+        <rect x="2.5" y="2.5" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <line x1="4" y1="5.3" x2="14" y2="5.3" stroke="currentColor" strokeWidth="1" />
+        <line x1="4" y1="8.2" x2="14" y2="8.2" stroke="currentColor" strokeWidth="0.9" />
+        <rect x="4" y="10.5" width="2.2" height="2.2" rx="0.4" fill="none" stroke="currentColor" strokeWidth="0.95" />
+        <line x1="7.5" y1="11.6" x2="14" y2="11.6" stroke="currentColor" strokeWidth="0.95" />
+      </svg>
+    );
+  }
   if (template === 'engineering') {
     return (
       <svg viewBox="0 0 18 18" className={className} aria-hidden="true">

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  ChevronDown,
   Copy,
   FilePlus2,
   Pencil,
@@ -27,6 +28,7 @@ interface PageGridOverviewModalProps {
   onRenamePage: (pageId: string, label: string) => void;
   onToggleBookmark: (pageId: string) => void;
   onAddBlankPage: () => void;
+  onOpenTemplatePicker: (anchorEl: HTMLElement) => void;
   onDuplicatePage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onMovePage: (pageId: string, dir: 'up' | 'down') => void;
@@ -253,6 +255,7 @@ export const PageGridOverviewModal: React.FC<PageGridOverviewModalProps> = ({
   onRenamePage,
   onToggleBookmark,
   onAddBlankPage,
+  onOpenTemplatePicker,
   onDuplicatePage,
   onDeletePage,
   onMovePage,
@@ -434,15 +437,38 @@ export const PageGridOverviewModal: React.FC<PageGridOverviewModalProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              data-testid="grid-add-page"
-              onClick={onAddBlankPage}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-[var(--studio-accent-fg)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            <div
+              data-testid="grid-add-page-split"
+              className="min-h-[38px] inline-flex items-stretch rounded-lg bg-[var(--studio-accent)] text-[var(--studio-accent-fg)] shrink-0 shadow-sm border border-black/10 dark:border-white/15"
             >
-              <FilePlus2 className="w-3.5 h-3.5" />
-              <span>Add Page</span>
-            </button>
+              <button
+                type="button"
+                data-testid="grid-add-page"
+                title="Add matching page after current page"
+                onClick={onAddBlankPage}
+                className="flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 rounded-l-[7px] hover:bg-[var(--studio-accent-hover)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Add Page</span>
+              </button>
+              <span
+                aria-hidden="true"
+                className="w-px my-1.5 bg-current opacity-25 shrink-0"
+              />
+              <button
+                type="button"
+                data-testid="grid-add-template-trigger"
+                aria-label="Insert template page or starter kit"
+                title="Insert template page or starter kit"
+                onClick={(e) => {
+                  const container = e.currentTarget.parentElement ?? e.currentTarget;
+                  onOpenTemplatePicker(container);
+                }}
+                className="w-8 py-1.5 rounded-r-[7px] flex items-center justify-center hover:bg-[var(--studio-accent-hover)] transition-colors shrink-0"
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
             <button
               type="button"

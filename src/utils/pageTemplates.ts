@@ -60,7 +60,43 @@ export const PAGE_TEMPLATE_META: PageTemplateMeta[] = [
   {
     id: 'planner',
     label: 'Daily Planner',
-    shortLabel: 'Planner',
+    shortLabel: 'Daily',
+    defaultSpacingPx: 28,
+    defaultMarginPx: 0,
+    supportsSpacing: true,
+    supportsMargin: false,
+  },
+  {
+    id: 'weekly',
+    label: 'Weekly Spread',
+    shortLabel: 'Weekly',
+    defaultSpacingPx: 26,
+    defaultMarginPx: 0,
+    supportsSpacing: true,
+    supportsMargin: false,
+  },
+  {
+    id: 'journal',
+    label: 'Daily Journal',
+    shortLabel: 'Journal',
+    defaultSpacingPx: 28,
+    defaultMarginPx: 0,
+    supportsSpacing: true,
+    supportsMargin: false,
+  },
+  {
+    id: 'habit',
+    label: 'Habit Tracker',
+    shortLabel: 'Habits',
+    defaultSpacingPx: 26,
+    defaultMarginPx: 0,
+    supportsSpacing: true,
+    supportsMargin: false,
+  },
+  {
+    id: 'meeting',
+    label: 'Meeting Notes',
+    shortLabel: 'Meeting',
     defaultSpacingPx: 28,
     defaultMarginPx: 0,
     supportsSpacing: true,
@@ -171,6 +207,194 @@ export function getPlannerLayout(
     lineStep,
     pad,
     scheduleHours,
+  };
+}
+
+export interface WeeklyCellBox {
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function getWeeklyLayout(
+  width: number,
+  height: number,
+  spacingPx = 26
+): {
+  pad: number;
+  headerY: number;
+  lineStep: number;
+  cols: number;
+  rows: number;
+  cells: WeeklyCellBox[];
+} {
+  const pad = 28;
+  const headerY = Math.min(88, Math.max(56, Math.round(height * 0.085)));
+  const lineStep = clampSpacingPx(spacingPx);
+  const isLandscape = width >= height;
+  const cols = isLandscape ? 4 : 2;
+  const rows = isLandscape ? 2 : 4;
+  const gapX = 14;
+  const gapY = 14;
+  const contentTop = headerY + 14;
+  const availW = Math.max(120, width - pad * 2);
+  const availH = Math.max(160, height - contentTop - pad);
+  const cellW = (availW - gapX * (cols - 1)) / cols;
+  const cellH = (availH - gapY * (rows - 1)) / rows;
+  const labels = [
+    'MONDAY',
+    'TUESDAY',
+    'WEDNESDAY',
+    'THURSDAY',
+    'FRIDAY',
+    'SATURDAY',
+    'SUNDAY',
+    'WEEKLY FOCUS',
+  ];
+  const cells: WeeklyCellBox[] = labels.map((label, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    return {
+      label,
+      x: pad + col * (cellW + gapX),
+      y: contentTop + row * (cellH + gapY),
+      w: cellW,
+      h: cellH,
+    };
+  });
+  return {
+    pad,
+    headerY,
+    lineStep,
+    cols,
+    rows,
+    cells,
+  };
+}
+
+export function getJournalLayout(
+  width: number,
+  height: number,
+  spacingPx = 28
+): {
+  pad: number;
+  headerY: number;
+  splitX: number;
+  promptBottomY: number;
+  reflectionTopY: number;
+  reflectionBottomY: number;
+  eveningTopY: number;
+  lineStep: number;
+} {
+  const pad = 32;
+  const headerY = Math.min(90, Math.max(58, Math.round(height * 0.085)));
+  const lineStep = clampSpacingPx(spacingPx);
+  const usableH = Math.max(240, height - headerY - pad);
+  const splitX = Math.round(width * 0.5);
+  const promptBottomY = Math.round(headerY + Math.max(124, usableH * 0.24));
+  const reflectionTopY = promptBottomY + 16;
+  const eveningH = Math.max(110, Math.round(usableH * 0.18));
+  const reflectionBottomY = Math.max(reflectionTopY + 110, height - pad - eveningH - 16);
+  const eveningTopY = reflectionBottomY + 16;
+  return {
+    pad,
+    headerY,
+    splitX,
+    promptBottomY,
+    reflectionTopY,
+    reflectionBottomY,
+    eveningTopY,
+    lineStep,
+  };
+}
+
+export function getHabitLayout(
+  width: number,
+  height: number,
+  spacingPx = 26
+): {
+  pad: number;
+  headerY: number;
+  days: number;
+  habitColW: number;
+  dayColW: number;
+  gridTopY: number;
+  rowCount: number;
+  rowH: number;
+  gridBottomY: number;
+  notesTopY: number;
+  notesSplitX: number;
+  lineStep: number;
+} {
+  const pad = 28;
+  const headerY = Math.min(86, Math.max(56, Math.round(height * 0.082)));
+  const lineStep = clampSpacingPx(spacingPx);
+  const days = 31;
+  const innerW = Math.max(240, width - pad * 2);
+  const habitColW = Math.round(Math.max(130, Math.min(230, innerW * 0.26)));
+  const dayColW = (innerW - habitColW) / days;
+  const gridTopY = headerY + 34;
+  const rowCount = 10;
+  const usableH = Math.max(260, height - gridTopY - pad);
+  const rowH = Math.round(Math.max(24, Math.min(38, (usableH * 0.54) / rowCount)));
+  const gridBottomY = gridTopY + rowCount * rowH;
+  const notesTopY = gridBottomY + 20;
+  const notesSplitX = Math.round(pad + innerW * 0.42);
+  return {
+    pad,
+    headerY,
+    days,
+    habitColW,
+    dayColW,
+    gridTopY,
+    rowCount,
+    rowH,
+    gridBottomY,
+    notesTopY,
+    notesSplitX,
+    lineStep,
+  };
+}
+
+export function getMeetingLayout(
+  width: number,
+  height: number,
+  spacingPx = 28
+): {
+  pad: number;
+  headerY: number;
+  metaBottomY: number;
+  agendaBottomY: number;
+  notesTopY: number;
+  actionsTopY: number;
+  ownerColX: number;
+  dueColX: number;
+  lineStep: number;
+} {
+  const pad = 28;
+  const headerY = Math.min(92, Math.max(58, Math.round(height * 0.086)));
+  const lineStep = clampSpacingPx(spacingPx);
+  const metaBottomY = headerY + 42;
+  const usableH = Math.max(260, height - metaBottomY - pad);
+  const agendaBottomY = Math.round(metaBottomY + Math.max(96, usableH * 0.19));
+  const notesTopY = agendaBottomY + 14;
+  const actionsH = Math.max(152, Math.round(usableH * 0.27));
+  const actionsTopY = Math.max(notesTopY + 110, height - pad - actionsH);
+  const innerW = Math.max(220, width - pad * 2);
+  const ownerColX = Math.round(pad + innerW * 0.64);
+  const dueColX = Math.round(pad + innerW * 0.84);
+  return {
+    pad,
+    headerY,
+    metaBottomY,
+    agendaBottomY,
+    notesTopY,
+    actionsTopY,
+    ownerColX,
+    dueColX,
+    lineStep,
   };
 }
 

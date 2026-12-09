@@ -174,4 +174,27 @@ describe('Electron folder storage manager', () => {
     assert.equal(notebooks.length, 1);
     assert.equal(notebooks[0].id, 'nb-export-isolation');
   });
+
+  it('flushes all pending queued writes cleanly before shutdown', async () => {
+    const folder = makeTempDir();
+    const store = createFolderStorage(folder);
+
+    const p1 = store.saveNotebook({
+      id: 'nb-flush-1',
+      title: 'Flush Test 1',
+      createdAt: 1000,
+      updatedAt: 2000,
+      defaultTemplate: 'blank',
+      defaultTheme: 'warm-paper',
+      pages: [],
+    });
+    const p2 = store.setMeta('lastFlushCheck', 'ok');
+
+    await store.flushAll();
+    await Promise.all([p1, p2]);
+
+    const listed = await store.listNotebooks();
+    assert.equal(listed.length, 1);
+    assert.equal(await store.getMeta('lastFlushCheck'), 'ok');
+  });
 });

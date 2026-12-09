@@ -1,4 +1,4 @@
-import { degrees, LineCapStyle, PDFDocument, PDFFont, rgb, StandardFonts } from 'pdf-lib';
+import { degrees, LineCapStyle, PDFDocument, PDFFont, PDFPage, rgb, StandardFonts } from 'pdf-lib';
 import { mmToPx, strokeToCenterlinePath, strokeToSvgPath } from '../engine/inkEngine';
 import { Notebook, PageImage, PageText, StickyNote, StickyNoteColor } from '../types/notebook';
 import { getStrokeDashArray, isClosedShapeKind } from './shapeGeometry';
@@ -6,8 +6,12 @@ import { getPagePalette, isDarkPageTheme } from './pageColor';
 import { getCornellLayout } from './pageSizes';
 import {
   getEngineeringLayout,
+  getHabitLayout,
+  getJournalLayout,
+  getMeetingLayout,
   getPlannerLayout,
   getStudyLayout,
+  getWeeklyLayout,
   resolvePageMarginPx,
   resolvePageSpacingPx,
 } from './pageTemplates';
@@ -125,7 +129,7 @@ export async function exportNotebookToPdf(
     : notebook.pages;
 
   for (const page of targetPages) {
-    let pdfPage;
+    let pdfPage: PDFPage;
     let pdfW: number;
     let pdfH: number;
     let scaleToPdf: number;
@@ -390,6 +394,260 @@ export async function exportNotebookToPdf(
             color: lineColor,
           });
         }
+      } else if (page.template === 'weekly') {
+        const wk = getWeeklyLayout(page.width, page.height, spacingPx);
+        const pad = wk.pad * scaleToPdf;
+        const headerY = wk.headerY * scaleToPdf;
+        const step = wk.lineStep * scaleToPdf;
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - headerY },
+          end: { x: pdfW - pad, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        pdfPage.drawText('WEEKLY PLANNER', {
+          x: pad,
+          y: pdfH - headerY + 10 * scaleToPdf,
+          size: 8.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        wk.cells.forEach((cell, idx) => {
+          const cx = cell.x * scaleToPdf;
+          const cyTop = cell.y * scaleToPdf;
+          const cw = cell.w * scaleToPdf;
+          const ch = cell.h * scaleToPdf;
+          pdfPage.drawRectangle({
+            x: cx,
+            y: pdfH - cyTop - ch,
+            width: cw,
+            height: ch,
+            borderColor: idx === 7 ? marginColor : lineColor,
+            borderWidth: idx === 7 ? 0.9 : 0.7,
+          });
+          pdfPage.drawLine({
+            start: { x: cx, y: pdfH - (cyTop + 24 * scaleToPdf) },
+            end: { x: cx + cw, y: pdfH - (cyTop + 24 * scaleToPdf) },
+            thickness: 0.6,
+            color: lineColor,
+          });
+          pdfPage.drawText(cell.label, {
+            x: cx + 8 * scaleToPdf,
+            y: pdfH - (cyTop + 16 * scaleToPdf),
+            size: 7,
+            font: helveticaFont,
+            color: labelColor,
+          });
+          const lineStart = cyTop + 30 * scaleToPdf;
+          const lineCount = Math.max(1, Math.floor((cyTop + ch - 10 * scaleToPdf - lineStart) / step));
+          for (let li = 0; li < lineCount; li++) {
+            const ly = lineStart + (li + 1) * step * 0.88;
+            if (ly >= cyTop + ch - 6 * scaleToPdf) break;
+            pdfPage.drawLine({
+              start: { x: cx + 8 * scaleToPdf, y: pdfH - ly },
+              end: { x: cx + cw - 8 * scaleToPdf, y: pdfH - ly },
+              thickness: 0.5,
+              color: lineColor,
+              opacity: 0.75,
+            });
+          }
+        });
+      } else if (page.template === 'journal') {
+        const jrn = getJournalLayout(page.width, page.height, spacingPx);
+        const pad = jrn.pad * scaleToPdf;
+        const headerY = jrn.headerY * scaleToPdf;
+        const step = jrn.lineStep * scaleToPdf;
+        const innerW = pdfW - pad * 2;
+        const leftW = (innerW - 14 * scaleToPdf) * 0.5;
+        const rightX = pad + leftW + 14 * scaleToPdf;
+        const promptTop = headerY + 14 * scaleToPdf;
+        const promptBottom = jrn.promptBottomY * scaleToPdf;
+        const promptH = Math.max(40, promptBottom - promptTop);
+
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - headerY },
+          end: { x: pdfW - pad, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        pdfPage.drawText('DAILY JOURNAL', {
+          x: pad,
+          y: pdfH - headerY + 10 * scaleToPdf,
+          size: 8.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pdfH - promptTop - promptH,
+          width: leftW,
+          height: promptH,
+          borderColor: lineColor,
+          borderWidth: 0.75,
+        });
+        pdfPage.drawRectangle({
+          x: rightX,
+          y: pdfH - promptTop - promptH,
+          width: leftW,
+          height: promptH,
+          borderColor: lineColor,
+          borderWidth: 0.75,
+        });
+        pdfPage.drawText('MORNING INTENTIONS', {
+          x: pad + 10 * scaleToPdf,
+          y: pdfH - (promptTop + 18 * scaleToPdf),
+          size: 7,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawText('THREE GRATITUDES', {
+          x: rightX + 10 * scaleToPdf,
+          y: pdfH - (promptTop + 18 * scaleToPdf),
+          size: 7,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        const reflStart = (jrn.reflectionTopY + 34) * scaleToPdf;
+        const reflBottom = jrn.reflectionBottomY * scaleToPdf;
+        for (let y = reflStart; y < reflBottom; y += step) {
+          pdfPage.drawLine({
+            start: { x: pad, y: pdfH - y },
+            end: { x: pdfW - pad, y: pdfH - y },
+            thickness: 0.6,
+            color: lineColor,
+          });
+        }
+        const eveTop = jrn.eveningTopY * scaleToPdf;
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pad,
+          width: innerW,
+          height: Math.max(30, pdfH - pad - eveTop),
+          borderColor: marginColor,
+          borderWidth: 0.85,
+        });
+        pdfPage.drawText('EVENING WINS & TAKEAWAYS', {
+          x: pad + 10 * scaleToPdf,
+          y: pdfH - (eveTop + 18 * scaleToPdf),
+          size: 7,
+          font: helveticaFont,
+          color: labelColor,
+        });
+      } else if (page.template === 'habit') {
+        const hab = getHabitLayout(page.width, page.height, spacingPx);
+        const pad = hab.pad * scaleToPdf;
+        const headerY = hab.headerY * scaleToPdf;
+        const gridTop = hab.gridTopY * scaleToPdf;
+        const gridBottom = hab.gridBottomY * scaleToPdf;
+        const gridW = pdfW - pad * 2;
+        const gridH = gridBottom - gridTop;
+        const dayStartX = pad + hab.habitColW * scaleToPdf;
+        const dayColW = hab.dayColW * scaleToPdf;
+        const rowH = hab.rowH * scaleToPdf;
+
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - headerY },
+          end: { x: pdfW - pad, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        pdfPage.drawText('HABIT & WELLNESS TRACKER', {
+          x: pad,
+          y: pdfH - headerY + 10 * scaleToPdf,
+          size: 8.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pdfH - gridBottom,
+          width: gridW,
+          height: gridH,
+          borderColor: marginColor,
+          borderWidth: 0.9,
+        });
+        pdfPage.drawLine({
+          start: { x: dayStartX, y: pdfH - gridBottom },
+          end: { x: dayStartX, y: pdfH - gridTop },
+          thickness: 0.9,
+          color: marginColor,
+        });
+        for (let r = 0; r < hab.rowCount - 1; r++) {
+          const y = gridTop + (r + 1) * rowH;
+          pdfPage.drawLine({
+            start: { x: pad, y: pdfH - y },
+            end: { x: pdfW - pad, y: pdfH - y },
+            thickness: 0.6,
+            color: lineColor,
+          });
+        }
+        for (let d = 1; d < hab.days; d++) {
+          const x = dayStartX + d * dayColW;
+          pdfPage.drawLine({
+            start: { x, y: pdfH - gridBottom },
+            end: { x, y: pdfH - gridTop },
+            thickness: d % 7 === 0 ? 0.75 : 0.45,
+            color: d % 7 === 0 ? marginColor : lineColor,
+          });
+        }
+      } else if (page.template === 'meeting') {
+        const mtg = getMeetingLayout(page.width, page.height, spacingPx);
+        const pad = mtg.pad * scaleToPdf;
+        const headerY = mtg.headerY * scaleToPdf;
+        const metaBottom = mtg.metaBottomY * scaleToPdf;
+        const agendaBottom = mtg.agendaBottomY * scaleToPdf;
+        const actionsTop = mtg.actionsTopY * scaleToPdf;
+        const step = mtg.lineStep * scaleToPdf;
+        const innerW = pdfW - pad * 2;
+
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - headerY },
+          end: { x: pdfW - pad, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        pdfPage.drawText('MEETING NOTES', {
+          x: pad,
+          y: pdfH - headerY + 10 * scaleToPdf,
+          size: 8.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - metaBottom },
+          end: { x: pdfW - pad, y: pdfH - metaBottom },
+          thickness: 0.75,
+          color: lineColor,
+        });
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - agendaBottom },
+          end: { x: pdfW - pad, y: pdfH - agendaBottom },
+          thickness: 0.9,
+          color: marginColor,
+        });
+        for (let y = (mtg.notesTopY + 34) * scaleToPdf; y < actionsTop - 10 * scaleToPdf; y += step) {
+          pdfPage.drawLine({
+            start: { x: pad, y: pdfH - y },
+            end: { x: pdfW - pad, y: pdfH - y },
+            thickness: 0.6,
+            color: lineColor,
+          });
+        }
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pad,
+          width: innerW,
+          height: Math.max(40, pdfH - pad - actionsTop),
+          borderColor: marginColor,
+          borderWidth: 0.9,
+        });
+        pdfPage.drawText('ACTION ITEMS', {
+          x: pad + 10 * scaleToPdf,
+          y: pdfH - (actionsTop + 16 * scaleToPdf),
+          size: 7.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
       } else if (page.template === 'study') {
         const study = getStudyLayout(page.width, page.height, spacingPx);
         const headerY = study.headerY * scaleToPdf;

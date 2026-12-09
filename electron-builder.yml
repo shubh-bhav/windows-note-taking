@@ -5,6 +5,7 @@ directories:
 files:
   - dist/**/*
   - electron/**/*
+  - '!electron/*.test.ts'
   - public/win-icon.ico
   - public/pwa-512x512.png
   - package.json
@@ -16,7 +17,7 @@ win:
       arch:
         - x64
   icon: public/win-icon.ico
-  artifactName: Lekhan-Setup.exe
+  artifactName: Lekan-Final-Build-v1-Setup.exe
 nsis:
   oneClick: false
   perMachine: false

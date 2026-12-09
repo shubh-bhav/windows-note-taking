@@ -19,10 +19,38 @@ function resolveConfinedPath(baseDir, subDir, filename) {
 
 let tmpSeq = 0;
 
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function atomicWriteFile(filePath, content) {
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${++tmpSeq}.tmp`;
-  await fs.promises.writeFile(tmpPath, content);
-  await fs.promises.rename(tmpPath, filePath);
+  try {
+    await fs.promises.writeFile(tmpPath, content);
+    const backoffMs = [35, 75, 140];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await fs.promises.rename(tmpPath, filePath);
+        return;
+      } catch (err) {
+        const code = err && err.code;
+        if (attempt < backoffMs.length && RETRYABLE_RENAME_CODES.has(code)) {
+          await sleepMs(backoffMs[attempt]);
+          continue;
+        }
+        throw err;
+      }
+    }
+  } catch (err) {
+    try {
+      await fs.promises.unlink(tmpPath);
+    } catch {
+      // Ignore cleanup failures if tmp file was already moved or removed
+    }
+    throw err;
+  }
 }
 
 function readStorageConfig(configPath) {
@@ -283,6 +311,13 @@ function createFolderStorage(folderPath) {
     });
   }
 
+  async function flushAll() {
+    while (writeChains.size > 0) {
+      const pending = Array.from(writeChains.values());
+      await Promise.allSettled(pending);
+    }
+  }
+
   return {
     baseDir,
     ensureDirs,
@@ -293,6 +328,7 @@ function createFolderStorage(folderPath) {
     getPdfAsset,
     getMeta,
     setMeta,
+    flushAll,
   };
 }
 

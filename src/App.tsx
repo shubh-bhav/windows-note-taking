@@ -17,6 +17,10 @@ import { BookshelfLibraryModal } from './components/BookshelfLibraryModal';
 import { DockPopoverKind, FloatingToolDock } from './components/FloatingToolDock';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { HandwritingZoomBox } from './components/HandwritingZoomBox';
+import {
+  InsertTemplatePagePopover,
+  TemplatePickerAnchor,
+} from './components/InsertTemplatePagePopover';
 import { NotebookTabStrip } from './components/NotebookTabStrip';
 import { PageCanvas } from './components/PageCanvas';
 import { PageGridOverviewModal } from './components/PageGridOverviewModal';
@@ -50,11 +54,19 @@ import {
   ToolKind,
   ZoomBoxState,
 } from './types/notebook';
-import { exportNotebookToPdf } from './utils/pdfExport';
 import { isDarkPageTheme } from './utils/pageColor';
+import { PageOrientation, PageSizeId } from './utils/pageSizes';
+import {
+  insertPresetSpreadIntoNotebook,
+  insertTemplatePageIntoNotebook,
+  instantiatePresetNotebook,
+  NotebookPreset,
+  PageInsertPlacement,
+} from './utils/notebookPresets';
 import {
   clampMarginPx,
   clampSpacingPx,
+  getTemplateMeta,
   pairPagesIntoSpreads,
 } from './utils/pageTemplates';
 import {
@@ -192,6 +204,7 @@ export default function App() {
   const [dockAnchor, setDockAnchor] = useState<DockAnchor>('bottom');
   const [openDockPopover, setOpenDockPopover] = useState<DockPopoverKind>(null);
   const [gridOverviewOpen, setGridOverviewOpen] = useState<boolean>(false);
+  const [templatePickerAnchor, setTemplatePickerAnchor] = useState<TemplatePickerAnchor | null>(null);
   const [storageStatus, setStorageStatus] = useState<StorageLocationStatus>({
     backend: 'browser-default',
     canPickFolder: false,
@@ -268,6 +281,7 @@ export default function App() {
     Boolean(openDockPopover) ||
     drawerOpen ||
     gridOverviewOpen ||
+    Boolean(templatePickerAnchor) ||
     globalSearchOpen ||
     showShortcuts;
 
@@ -2501,33 +2515,149 @@ export default function App() {
     if (!nb) return;
     const curPageId = activePageIdRef.current;
     const refPage = nb.pages.find((p) => p.id === curPageId) ?? nb.pages[0];
-    const width =
-      refPage && !refPage.pdfRef
-        ? refPage.width
-        : nb.defaultPageWidth ?? STANDARD_PAGE_WIDTH;
-    const height =
-      refPage && !refPage.pdfRef
-        ? refPage.height
-        : nb.defaultPageHeight ?? STANDARD_PAGE_HEIGHT;
-    const newPage: NotePage = {
-      id: `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      width,
-      height,
-      template: refPage?.template ?? nb.defaultTemplate,
-      theme: refPage?.theme ?? nb.defaultTheme,
-      customBgColor: refPage?.customBgColor ?? nb.defaultCustomBgColor,
-      lineSpacingPx: refPage?.lineSpacingPx ?? nb.defaultLineSpacingPx,
-      marginLeftPx: refPage?.marginLeftPx ?? nb.defaultMarginLeftPx,
-      strokes: [],
-      images: [],
-    };
-    mutateActiveNotebook((cur) => ({
-      ...cur,
-      pages: [...cur.pages, newPage],
-    }));
-    setActivePageId(newPage.id);
-    scrollPageIntoView(newPage.id, 60);
+    const template = refPage && !refPage.pdfRef ? refPage.template : nb.defaultTemplate;
+    let insertedPageId = '';
+    mutateActiveNotebook((cur) => {
+      const res = insertTemplatePageIntoNotebook(cur, template, {
+        placement: 'after-current',
+        anchorPageId: curPageId,
+      });
+      insertedPageId = res.insertedPages[0]?.id ?? '';
+      return res.notebook;
+    });
+    if (insertedPageId) {
+      setActivePageId(insertedPageId);
+      scrollPageIntoView(insertedPageId, 60);
+    }
   }, [mutateActiveNotebook, scrollPageIntoView]);
+
+  const handleOpenTemplatePickerFromSidebar = useCallback((el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setTemplatePickerAnchor({
+      rect: {
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      },
+      targetPageId: activePageIdRef.current,
+      placementBias: 'right-of-sidebar',
+    });
+  }, []);
+
+  const handleOpenTemplatePickerFromGrid = useCallback((el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setTemplatePickerAnchor({
+      rect: {
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      },
+      targetPageId: activePageIdRef.current,
+      placementBias: 'below-header',
+    });
+  }, []);
+
+  const handleOpenTemplatePickerFromContext = useCallback(
+    (info: { clientX: number; clientY: number; pageId: string }) => {
+      setTemplatePickerAnchor({
+        rect: {
+          top: info.clientY,
+          left: info.clientX,
+          right: info.clientX,
+          bottom: info.clientY,
+          width: 0,
+          height: 0,
+        },
+        targetPageId: info.pageId,
+        placementBias: 'cursor',
+      });
+    },
+    []
+  );
+
+  const handleInsertTemplateFromPicker = useCallback(
+    (
+      template: PageTemplate,
+      placement: PageInsertPlacement,
+      themeOverride?: PageTheme
+    ) => {
+      const nb = activeNotebookRef.current;
+      if (!nb) return;
+      const anchorId = templatePickerAnchor?.targetPageId ?? activePageIdRef.current;
+      const anchorIdx = nb.pages.findIndex((p) => p.id === anchorId);
+      const anchorNum = anchorIdx >= 0 ? anchorIdx + 1 : nb.pages.length;
+
+      let insertedPageId = '';
+      mutateActiveNotebook((cur) => {
+        const res = insertTemplatePageIntoNotebook(cur, template, {
+          placement,
+          anchorPageId: anchorId,
+          themeOverride,
+        });
+        insertedPageId = res.insertedPages[0]?.id ?? '';
+        return res.notebook;
+      });
+      if (insertedPageId) {
+        setActivePageId(insertedPageId);
+        scrollPageIntoView(insertedPageId, 60);
+      }
+      const meta = getTemplateMeta(template);
+      setClipboardNotice({
+        message: `Inserted ${meta.label}`,
+        detail: placement === 'end' ? `Added at end (Page ${nb.pages.length + 1})` : `After Page ${anchorNum}`,
+      });
+    },
+    [mutateActiveNotebook, scrollPageIntoView, templatePickerAnchor]
+  );
+
+  const handleInsertPresetSpreadFromPicker = useCallback(
+    (
+      preset: NotebookPreset,
+      placement: PageInsertPlacement,
+      themeOverride?: PageTheme,
+      pageIndex?: number
+    ) => {
+      const nb = activeNotebookRef.current;
+      if (!nb) return;
+      const anchorId = templatePickerAnchor?.targetPageId ?? activePageIdRef.current;
+      const anchorIdx = nb.pages.findIndex((p) => p.id === anchorId);
+      const anchorNum = anchorIdx >= 0 ? anchorIdx + 1 : nb.pages.length;
+
+      let firstInsertedId = '';
+      let insertedCount = 0;
+      mutateActiveNotebook((cur) => {
+        const res = insertPresetSpreadIntoNotebook(cur, preset, {
+          placement,
+          anchorPageId: anchorId,
+          themeOverride,
+          pageIndices: pageIndex !== undefined ? [pageIndex] : undefined,
+        });
+        firstInsertedId = res.insertedPages[0]?.id ?? '';
+        insertedCount = res.insertedPages.length;
+        return res.notebook;
+      });
+      if (firstInsertedId) {
+        setActivePageId(firstInsertedId);
+        scrollPageIntoView(firstInsertedId, 60);
+      }
+      const singleLabel =
+        pageIndex !== undefined ? preset.pages[pageIndex]?.label ?? preset.title : preset.title;
+      setClipboardNotice({
+        message:
+          pageIndex !== undefined
+            ? `Inserted ${singleLabel}`
+            : `Inserted ${preset.title} (${insertedCount} pages)`,
+        detail: placement === 'end' ? 'Added at end of notebook' : `After Page ${anchorNum}`,
+      });
+    },
+    [mutateActiveNotebook, scrollPageIntoView, templatePickerAnchor]
+  );
 
   const handleDuplicatePage = useCallback(
     (pageId: string) => {
@@ -2752,6 +2882,28 @@ export default function App() {
       coverId,
       folderId
     );
+    await saveNotebook(nb);
+    setNotebooks((prev) => [nb, ...prev]);
+    setOpenTabIds((prev) => openTabInList(prev, nb.id));
+    setActiveNotebookId(nb.id);
+    setActivePageId(nb.pages[0].id);
+    clearHistory();
+  };
+
+  const handleCreatePresetNotebook = async (
+    preset: NotebookPreset,
+    options?: {
+      title?: string;
+      theme?: PageTheme;
+      customBgColor?: string;
+      folderId?: string | null;
+      coverId?: NotebookCoverId;
+      pageSizeId?: PageSizeId;
+      orientation?: PageOrientation;
+    }
+  ) => {
+    flushPendingSave();
+    const nb = instantiatePresetNotebook(preset, options);
     await saveNotebook(nb);
     setNotebooks((prev) => [nb, ...prev]);
     setOpenTabIds((prev) => openTabInList(prev, nb.id));
@@ -3013,10 +3165,13 @@ export default function App() {
         const result = await exportWithFolderPreference({
           kind: 'pdf',
           suggestedTitle: nb.title || 'lekhan',
-          buildPayload: async () => ({
-            data: await exportNotebookToPdf(nb, pageIds),
-            mimeType: 'application/pdf',
-          }),
+          buildPayload: async () => {
+            const { exportNotebookToPdf } = await import('./utils/pdfExport');
+            return {
+              data: await exportNotebookToPdf(nb, pageIds),
+              mimeType: 'application/pdf',
+            };
+          },
         });
         if (!result.canceled && result.savedLabel) {
           setExportNotice(
@@ -3583,6 +3738,7 @@ export default function App() {
           onToggleBookmark={handleToggleBookmarkPage}
           onSelectPage={handleSelectPageFromSidebar}
           onAddBlankPage={handleAddBlankPage}
+          onOpenTemplatePicker={handleOpenTemplatePickerFromSidebar}
           onAppendPdfFile={handleAppendPdfFileFromSidebar}
           onTriggerAddPdf={handleTriggerAddSidebarPdf}
           onDuplicatePage={handleDuplicatePage}
@@ -3881,6 +4037,7 @@ export default function App() {
         onSelectNotebook={(id) => handleSwitchToNotebook(id)}
         onSelectNotebookPage={(nbId, pId) => handleSwitchToNotebook(nbId, pId)}
         onCreateNotebook={handleCreateNotebook}
+        onCreatePresetNotebook={handleCreatePresetNotebook}
         onRenameNotebookById={handleRenameNotebookById}
         onToggleStarNotebook={handleToggleStarNotebook}
         onUpdateNotebookMeta={handleUpdateNotebookMeta}
@@ -4043,6 +4200,7 @@ export default function App() {
         onDuplicateSelection={handleDuplicateSelection}
         onDeleteSelection={handleDeleteSelection}
         onAddBlankPage={handleAddBlankPage}
+        onOpenTemplatePicker={handleOpenTemplatePickerFromContext}
         onFitWidth={handleFitWidth}
       />
 
@@ -4071,9 +4229,44 @@ export default function App() {
         onRenamePage={handleRenamePage}
         onToggleBookmark={handleToggleBookmarkPage}
         onAddBlankPage={handleAddBlankPage}
+        onOpenTemplatePicker={handleOpenTemplatePickerFromGrid}
         onDuplicatePage={handleDuplicatePage}
         onDeletePage={handleDeletePage}
         onMovePage={handleMovePage}
+      />
+
+      <InsertTemplatePagePopover
+        isOpen={Boolean(templatePickerAnchor)}
+        anchor={templatePickerAnchor}
+        onClose={() => setTemplatePickerAnchor(null)}
+        targetPageNumber={(() => {
+          const targetId = templatePickerAnchor?.targetPageId ?? activePageId;
+          const idx = activeNotebook.pages.findIndex((p) => p.id === targetId);
+          return idx >= 0 ? idx + 1 : activePageIdx + 1;
+        })()}
+        totalPages={activeNotebook.pages.length}
+        inheritedTheme={(() => {
+          const targetId = templatePickerAnchor?.targetPageId ?? activePageId;
+          const tp = activeNotebook.pages.find((p) => p.id === targetId) ?? activePage;
+          return tp?.theme ?? activeNotebook.defaultTheme;
+        })()}
+        inheritedCustomColor={(() => {
+          const targetId = templatePickerAnchor?.targetPageId ?? activePageId;
+          const tp = activeNotebook.pages.find((p) => p.id === targetId) ?? activePage;
+          return tp?.customBgColor ?? activeNotebook.defaultCustomBgColor;
+        })()}
+        defaultWidth={(() => {
+          const targetId = templatePickerAnchor?.targetPageId ?? activePageId;
+          const tp = activeNotebook.pages.find((p) => p.id === targetId) ?? activePage;
+          return tp && !tp.pdfRef ? tp.width : activeNotebook.defaultPageWidth ?? STANDARD_PAGE_WIDTH;
+        })()}
+        defaultHeight={(() => {
+          const targetId = templatePickerAnchor?.targetPageId ?? activePageId;
+          const tp = activeNotebook.pages.find((p) => p.id === targetId) ?? activePage;
+          return tp && !tp.pdfRef ? tp.height : activeNotebook.defaultPageHeight ?? STANDARD_PAGE_HEIGHT;
+        })()}
+        onInsertTemplate={handleInsertTemplateFromPicker}
+        onInsertPresetSpread={handleInsertPresetSpreadFromPicker}
       />
 
       <GlobalSearchModal

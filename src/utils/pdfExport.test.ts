@@ -181,3 +181,19 @@ test('exports shapes with custom fill colors, opacity, and dashed or dotted bord
   assert.ok(outBytes.byteLength > 1200);
 });
 
+test('exports weekly, journal, habit, and meeting templates cleanly to vector PDF', async () => {
+  const notebook = createWelcomeNotebook();
+  const base = notebook.pages[0];
+  notebook.pages = [
+    { ...base, id: 'p-weekly', template: 'weekly', theme: 'warm-paper' },
+    { ...base, id: 'p-journal', template: 'journal', theme: 'warm-paper' },
+    { ...base, id: 'p-habit', template: 'habit', width: 1056, height: 816, theme: 'pure-white' },
+    { ...base, id: 'p-meeting', template: 'meeting', theme: 'dark-slate' },
+  ];
+
+  const outBytes = await exportNotebookToPdf(notebook);
+  const loaded = await PDFDocument.load(outBytes);
+  assert.equal(loaded.getPageCount(), 4);
+  assert.ok(outBytes.byteLength > 2000);
+});
+

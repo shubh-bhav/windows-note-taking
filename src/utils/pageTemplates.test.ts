@@ -2,10 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NotePage } from '../types/notebook';
 import {
+  PAGE_TEMPLATE_META,
   formatPomodoroClock,
   getEngineeringLayout,
+  getHabitLayout,
+  getJournalLayout,
+  getMeetingLayout,
   getPlannerLayout,
   getStudyLayout,
+  getWeeklyLayout,
   pairPagesIntoSpreads,
   resolvePageMarginPx,
   resolvePageSpacingPx,
@@ -26,15 +31,20 @@ function makePage(id: string, template: NotePage['template'] = 'ruled'): NotePag
 test('resolves template-specific default and clamped custom spacing & margins', () => {
   assert.equal(resolvePageSpacingPx({ template: 'ruled' }), 32);
   assert.equal(resolvePageSpacingPx({ template: 'engineering' }), 20);
+  assert.equal(resolvePageSpacingPx({ template: 'weekly' }), 26);
+  assert.equal(resolvePageSpacingPx({ template: 'journal' }), 28);
+  assert.equal(resolvePageSpacingPx({ template: 'habit' }), 26);
+  assert.equal(resolvePageSpacingPx({ template: 'meeting' }), 28);
   assert.equal(resolvePageSpacingPx({ template: 'ruled', lineSpacingPx: 100 }), 52);
   assert.equal(resolvePageSpacingPx({ template: 'ruled', lineSpacingPx: 8 }), 16);
 
   assert.equal(resolvePageMarginPx({ template: 'ruled' }), 76);
   assert.equal(resolvePageMarginPx({ template: 'ruled', marginLeftPx: 0 }), 0);
   assert.equal(resolvePageMarginPx({ template: 'grid', marginLeftPx: 220 }), 140);
+  assert.equal(PAGE_TEMPLATE_META.length, 12);
 });
 
-test('computes valid planner, engineering, and study layouts within page bounds', () => {
+test('computes valid planner, weekly, journal, habit, meeting, engineering, and study layouts within page bounds', () => {
   const eng = getEngineeringLayout(816, 1056, 20);
   assert.equal(eng.majorStep, 100);
   assert.ok(eng.headerY > eng.frameInset && eng.headerY < 150);
@@ -43,6 +53,33 @@ test('computes valid planner, engineering, and study layouts within page bounds'
   assert.ok(planner.splitX > 300 && planner.splitX < 600);
   assert.ok(planner.prioritiesBottomY > planner.headerY);
   assert.equal(planner.scheduleHours[0], '08:00');
+
+  const weeklyPortrait = getWeeklyLayout(816, 1056, 26);
+  assert.equal(weeklyPortrait.cols, 2);
+  assert.equal(weeklyPortrait.rows, 4);
+  assert.equal(weeklyPortrait.cells.length, 8);
+  assert.equal(weeklyPortrait.cells[0].label, 'MONDAY');
+  assert.equal(weeklyPortrait.cells[7].label, 'WEEKLY FOCUS');
+
+  const weeklyLandscape = getWeeklyLayout(1056, 816, 26);
+  assert.equal(weeklyLandscape.cols, 4);
+  assert.equal(weeklyLandscape.rows, 2);
+
+  const journal = getJournalLayout(816, 1056, 28);
+  assert.ok(journal.promptBottomY > journal.headerY);
+  assert.ok(journal.reflectionBottomY > journal.reflectionTopY);
+  assert.ok(journal.eveningTopY > journal.reflectionBottomY);
+
+  const habit = getHabitLayout(1056, 816, 26);
+  assert.equal(habit.days, 31);
+  assert.equal(habit.rowCount, 10);
+  assert.ok(habit.dayColW > 10);
+  assert.ok(habit.gridBottomY > habit.gridTopY);
+
+  const meeting = getMeetingLayout(816, 1056, 28);
+  assert.ok(meeting.agendaBottomY > meeting.metaBottomY);
+  assert.ok(meeting.actionsTopY > meeting.notesTopY);
+  assert.ok(meeting.dueColX > meeting.ownerColX);
 
   const study = getStudyLayout(816, 1056, 26);
   assert.ok(study.cueX > 200 && study.cueX < 400);
