@@ -84,15 +84,16 @@ export const ShapeSelectionOverlay: React.FC<ShapeSelectionOverlayProps> = ({
   const fillPct = stroke.fillColor ? Math.round((stroke.fillOpacity ?? 0.25) * 100) : 0;
 
   const invScale = 1 / clamp(zoom, 0.65, 1.45);
-  const showToolbarBelow = worldBounds.y < 64;
+  const topClearance = isLineOrArrow || isLocked ? 50 : 84;
+  const showToolbarBelow = worldBounds.y < topClearance + 12;
   const toolbarCenterX = clamp(
     worldBounds.x + worldBounds.width * 0.5,
     130 * invScale,
     Math.max(130 * invScale, pageWidth - 130 * invScale)
   );
   const toolbarTop = showToolbarBelow
-    ? Math.min(pageHeight - 44, worldBounds.y + worldBounds.height + 16)
-    : Math.max(8, worldBounds.y - 46);
+    ? Math.min(pageHeight - 44, worldBounds.y + worldBounds.height + 18)
+    : Math.max(8, worldBounds.y - topClearance);
 
   const beginDrag = (
     e: React.PointerEvent,
@@ -256,8 +257,13 @@ export const ShapeSelectionOverlay: React.FC<ShapeSelectionOverlayProps> = ({
       >
         {isLocked && (
           <div
-            style={{ transform: `scale(${invScale})`, transformOrigin: 'top left' }}
-            className="absolute -top-6 left-0 flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-950/90 text-amber-300 border border-amber-400/40 font-mono text-[10px] font-medium whitespace-nowrap pointer-events-none shadow"
+            style={{
+              transform: `scale(${invScale})`,
+              transformOrigin: showToolbarBelow ? 'bottom left' : 'top left',
+            }}
+            className={`absolute ${
+              showToolbarBelow ? '-top-7' : '-bottom-7'
+            } left-0 flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-950/90 text-amber-300 border border-amber-400/40 font-mono text-[10px] font-medium whitespace-nowrap pointer-events-none shadow`}
           >
             <Lock className="w-2.5 h-2.5" />
             <span>Locked</span>

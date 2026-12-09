@@ -236,7 +236,11 @@ export const ImageLayer: React.FC<ImageLayerProps> = ({
                 />
 
                 {isLocked && (
-                  <div className="absolute -top-6 left-0 flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-950/90 text-amber-300 border border-amber-400/40 font-mono text-[10px] font-medium whitespace-nowrap pointer-events-none shadow">
+                  <div
+                    className={`absolute ${
+                      showToolbarBelow ? '-top-7' : '-bottom-7'
+                    } left-0 flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-950/90 text-amber-300 border border-amber-400/40 font-mono text-[10px] font-medium whitespace-nowrap pointer-events-none shadow`}
+                  >
                     <Lock className="w-2.5 h-2.5" />
                     <span>Locked</span>
                   </div>
