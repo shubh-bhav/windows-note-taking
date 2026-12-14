@@ -11,6 +11,7 @@ import {
   Minimize2,
   PanelLeft,
   Search,
+  SplitSquareHorizontal,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -32,6 +33,8 @@ interface TopHeaderBarProps {
   onToggleGridOverview: () => void;
   spreadView: boolean;
   onToggleSpreadView: () => void;
+  splitScreenOpen?: boolean;
+  onToggleSplitScreen?: () => void;
   pageStyleOpen: boolean;
   onTogglePageStylePopover: () => void;
   onClosePageStylePopover: () => void;
@@ -84,6 +87,8 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
   onToggleGridOverview,
   spreadView,
   onToggleSpreadView,
+  splitScreenOpen = false,
+  onToggleSplitScreen,
   pageStyleOpen,
   onTogglePageStylePopover,
   onClosePageStylePopover,
@@ -232,6 +237,25 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
           <Columns2 className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
           <span className="hidden xl:inline">{spreadView ? 'Spread' : 'Single'}</span>
         </button>
+
+        {onToggleSplitScreen && (
+          <button
+            type="button"
+            data-testid="view-mode-split-toggle"
+            aria-label={splitScreenOpen ? 'Close split screen view' : 'Open split screen side-by-side view'}
+            aria-pressed={splitScreenOpen}
+            title="Split Screen Side-by-Side Workspace"
+            onClick={onToggleSplitScreen}
+            className={`hidden md:flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 border ${
+              splitScreenOpen
+                ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] border-[var(--studio-accent-ring)]'
+                : 'bg-[var(--studio-elevated)] hover:opacity-90 text-zinc-700 dark:text-zinc-200 border-[var(--studio-border)]'
+            }`}
+          >
+            <SplitSquareHorizontal className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
+            <span className="hidden xl:inline">Split</span>
+          </button>
+        )}
 
         <div className="flex items-center bg-[var(--studio-elevated)] rounded-xl p-0.5 border border-[var(--studio-border)]">
           <button

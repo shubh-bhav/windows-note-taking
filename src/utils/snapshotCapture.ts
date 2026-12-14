@@ -607,7 +607,7 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
-async function drawPlacedImages(
+export async function drawPlacedImages(
   ctx: CanvasRenderingContext2D,
   images: PageImage[]
 ): Promise<void> {
@@ -642,7 +642,7 @@ async function drawPlacedImages(
   }
 }
 
-function drawTextBoxes(
+export function drawTextBoxes(
   ctx: CanvasRenderingContext2D,
   texts: PageText[],
   isDarkPaper: boolean
@@ -677,7 +677,7 @@ function drawTextBoxes(
   }
 }
 
-function drawStickyNotes(ctx: CanvasRenderingContext2D, stickyNotes: StickyNote[]): void {
+export function drawStickyNotes(ctx: CanvasRenderingContext2D, stickyNotes: StickyNote[]): void {
   const sorted = [...stickyNotes].sort((a, b) => a.zIndex - b.zIndex);
   for (const note of sorted) {
     const style = STICKY_CANVAS_COLORS[note.color] ?? STICKY_CANVAS_COLORS.amber;

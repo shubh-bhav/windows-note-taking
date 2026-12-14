@@ -22,6 +22,7 @@ import {
   Shapes,
   SlidersHorizontal,
   StickyNote,
+  Sticker,
   TextCursorInput,
   Trash2,
   Undo2,
@@ -87,6 +88,8 @@ interface FloatingToolDockProps {
   zoomBoxActive: boolean;
   onToggleZoomBox: () => void;
   onAddStickyNote: () => void;
+  stickerTrayOpen?: boolean;
+  onToggleStickerTray?: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -103,6 +106,7 @@ interface FloatingToolDockProps {
   selection: SelectionState | null;
   onRecolorSelection: (color: string) => void;
   onDuplicateSelection: () => void;
+  onSaveSelectionAsSticker?: () => void;
   onDeleteSelection: () => void;
   penPresets: PenPreset[];
   activePresetIndex: number;
@@ -266,6 +270,8 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   zoomBoxActive,
   onToggleZoomBox,
   onAddStickyNote,
+  stickerTrayOpen = false,
+  onToggleStickerTray,
   canUndo,
   canRedo,
   onUndo,
@@ -282,6 +288,7 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
   selection,
   onRecolorSelection,
   onDuplicateSelection,
+  onSaveSelectionAsSticker,
   onDeleteSelection,
   penPresets,
   activePresetIndex,
@@ -890,6 +897,24 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
             <StickyNote className="w-4 h-4" />
           </button>
 
+          {onToggleStickerTray && (
+            <button
+              type="button"
+              data-testid="toolbar-toggle-stickers"
+              aria-label="Stickers & Stamps"
+              aria-pressed={stickerTrayOpen}
+              title="Stickers & Stamps Library"
+              onClick={onToggleStickerTray}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                stickerTrayOpen
+                  ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] ring-1 ring-[var(--studio-accent-ring)]'
+                  : 'text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.06] dark:hover:bg-white/[0.10]'
+              }`}
+            >
+              <Sticker className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="toolbar-toggle-ruler"
@@ -1338,15 +1363,27 @@ export const FloatingToolDock: React.FC<FloatingToolDockProps> = React.memo(({
           <button
             type="button"
             onClick={onDuplicateSelection}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--studio-elevated)] hover:opacity-90 text-xs font-medium text-zinc-800 dark:text-zinc-100"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--studio-elevated)] hover:opacity-90 text-xs font-medium text-zinc-800 dark:text-zinc-100 whitespace-nowrap"
           >
             <Copy className="w-3.5 h-3.5" />
             <span>Duplicate</span>
           </button>
+          {onSaveSelectionAsSticker && (
+            <button
+              type="button"
+              data-testid="lasso-save-sticker-btn"
+              onClick={onSaveSelectionAsSticker}
+              title="Save Lasso selection to Stickers & Stamps"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--studio-accent-soft)] hover:opacity-90 border border-[var(--studio-accent-ring)] text-xs font-medium text-[var(--studio-accent-text)] whitespace-nowrap"
+            >
+              <Sticker className="w-3.5 h-3.5" />
+              <span>Save Sticker</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onDeleteSelection}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 text-xs font-medium text-rose-600 dark:text-rose-400"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 text-xs font-medium text-rose-600 dark:text-rose-400 whitespace-nowrap"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>Delete</span>

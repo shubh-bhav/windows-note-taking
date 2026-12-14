@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist release server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/engine/*.test.ts src/utils/*.test.ts electron/*.test.ts",
+    "test": "tsx --test src/engine/*.test.ts src/utils/*.test.ts src/components/*.test.tsx src/hooks/*.test.tsx electron/*.test.ts",
     "electron:build": "node electron/build-renderer.mjs",
     "electron:dist:win": "node electron/build-renderer.mjs && electron-builder --win --x64 --publish never --config electron-builder.yml"
   },
@@ -32,6 +32,9 @@
     "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/express": "^4.17.21",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -39,9 +42,9 @@
     "electron": "^45.6.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.27.0",
+    "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }
