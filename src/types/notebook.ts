@@ -11,6 +11,9 @@ export type PageTemplate =
   | 'planner'
   | 'weekly'
   | 'journal'
+  | 'journal-planner'
+  | 'diary'
+  | 'mindfulness'
   | 'habit'
   | 'meeting'
   | 'engineering'
@@ -168,6 +171,8 @@ export interface NotePage {
   bookmarked?: boolean;
   pdfRef?: PdfPageRef;
   label?: string;
+  /** Local ISO date YYYY-MM-DD when page represents a daily journal entry */
+  entryDate?: string;
 }
 
 export interface Notebook {
@@ -186,6 +191,7 @@ export interface Notebook {
   folderId?: string | null;
   starred?: boolean;
   trashedAt?: number;
+  isPrivateJournal?: boolean;
   pages: NotePage[];
 }
 

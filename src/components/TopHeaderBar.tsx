@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  BookHeart,
   BookOpen,
   Columns2,
   Expand,
@@ -7,6 +8,7 @@ import {
   FileDown,
   Keyboard,
   LayoutGrid,
+  Lock,
   Maximize2,
   Minimize2,
   PanelLeft,
@@ -49,6 +51,9 @@ interface TopHeaderBarProps {
   onTogglePomodoroPopover: () => void;
   onClosePomodoroPopover: () => void;
   onOpenBookshelf: () => void;
+  onOpenJournalVault?: () => void;
+  isJournalVaultUnlocked?: boolean;
+  onLockJournalVault?: () => void;
   onOpenSearch: () => void;
   uiDark: boolean;
   onToggleUiDark: () => void;
@@ -103,6 +108,9 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
   onTogglePomodoroPopover,
   onClosePomodoroPopover,
   onOpenBookshelf,
+  onOpenJournalVault,
+  isJournalVaultUnlocked = false,
+  onLockJournalVault,
   onOpenSearch,
   uiDark,
   onToggleUiDark,
@@ -167,6 +175,46 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = React.memo(({
           <BookOpen className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
           <span className="hidden sm:inline">Library</span>
         </button>
+
+        {onOpenJournalVault && (
+          <button
+            type="button"
+            data-testid="open-journal-vault-btn"
+            aria-label="Private Daily Journal"
+            title={
+              isJournalVaultUnlocked
+                ? 'Open Private Daily Journal Hub (Unlocked)'
+                : 'Open Private Daily Journal Vault'
+            }
+            onClick={onOpenJournalVault}
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium border transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 ${
+              isJournalVaultUnlocked
+                ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] border-[var(--studio-accent-ring)]'
+                : 'bg-[var(--studio-elevated)] hover:opacity-90 text-zinc-700 dark:text-zinc-200 border-[var(--studio-border)]'
+            }`}
+          >
+            {isJournalVaultUnlocked ? (
+              <BookHeart className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Lock className="w-3.5 h-3.5 text-[var(--studio-accent-text)] shrink-0" />
+            )}
+            <span className="hidden sm:inline">Journal</span>
+          </button>
+        )}
+
+        {isJournalVaultUnlocked && onLockJournalVault && (
+          <button
+            type="button"
+            data-testid="quick-lock-journal-btn"
+            aria-label="Lock Private Journal"
+            title="Lock Private Journal now"
+            onClick={onLockJournalVault}
+            className="flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-300 border border-rose-500/25 transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0"
+          >
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden lg:inline">Lock</span>
+          </button>
+        )}
 
         <div className="hidden md:flex items-center gap-1.5 pl-0.5 min-w-0">
           <LekhanLogo size={22} />

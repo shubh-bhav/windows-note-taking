@@ -6,18 +6,33 @@ interface UseAutoSaveOptions {
   activeNotebook: Notebook | undefined;
   isLoaded: boolean;
   isUserDrawingRef: React.MutableRefObject<boolean>;
+  onSavePrivateNotebook?: (notebook: Notebook) => Promise<void> | void;
 }
 
 export function useAutoSave({
   activeNotebook,
   isLoaded,
   isUserDrawingRef,
+  onSavePrivateNotebook,
 }: UseAutoSaveOptions) {
   const dirtyNotebookRef = useRef<Notebook | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const idleSaveHandleRef = useRef<number | null>(null);
   const fastSaveRequestedRef = useRef<boolean>(false);
   const lastSavedStampRef = useRef<string>('');
+  const onSavePrivateRef = useRef(onSavePrivateNotebook);
+  onSavePrivateRef.current = onSavePrivateNotebook;
+
+  const persistNotebookTarget = useCallback((notebook: Notebook) => {
+    if (notebook.isPrivateJournal) {
+      const savePrivate = onSavePrivateRef.current;
+      if (savePrivate) {
+        Promise.resolve(savePrivate(notebook)).catch(() => {});
+      }
+      return;
+    }
+    saveNotebook(notebook).catch(() => {});
+  }, []);
 
   const cancelPendingSaveTimers = useCallback(() => {
     if (saveTimerRef.current !== null) {
@@ -41,9 +56,9 @@ export function useAutoSave({
       dirtyNotebookRef.current = null;
       fastSaveRequestedRef.current = false;
       lastSavedStampRef.current = `${pending.id}:${pending.updatedAt}`;
-      saveNotebook(pending).catch(() => {});
+      persistNotebookTarget(pending);
     }
-  }, [cancelPendingSaveTimers]);
+  }, [cancelPendingSaveTimers, persistNotebookTarget]);
 
   const scheduleAutoSave = useCallback(() => {
     cancelPendingSaveTimers();
@@ -60,7 +75,7 @@ export function useAutoSave({
           dirtyNotebookRef.current = null;
           fastSaveRequestedRef.current = false;
           lastSavedStampRef.current = `${toSave.id}:${toSave.updatedAt}`;
-          saveNotebook(toSave).catch(() => {});
+          persistNotebookTarget(toSave);
         }
       };
       if (delayMs <= 200 || typeof window.requestIdleCallback !== 'function') {
@@ -69,7 +84,7 @@ export function useAutoSave({
         idleSaveHandleRef.current = window.requestIdleCallback(runPersist, { timeout: 1500 });
       }
     }, delayMs);
-  }, [cancelPendingSaveTimers, isUserDrawingRef]);
+  }, [cancelPendingSaveTimers, isUserDrawingRef, persistNotebookTarget]);
 
   useEffect(() => {
     if (!isLoaded || !activeNotebook) return;

@@ -16,6 +16,8 @@ describe('TopHeaderBar UI', () => {
     let toggledSpread = 0;
     let zoomedIn = 0;
     let openedLibrary = 0;
+    let openedJournal = 0;
+    let lockedJournal = 0;
 
     render(
       React.createElement(TopHeaderBar, {
@@ -52,6 +54,13 @@ describe('TopHeaderBar UI', () => {
         onClosePomodoroPopover: () => {},
         onOpenBookshelf: () => {
           openedLibrary += 1;
+        },
+        onOpenJournalVault: () => {
+          openedJournal += 1;
+        },
+        isJournalVaultUnlocked: true,
+        onLockJournalVault: () => {
+          lockedJournal += 1;
         },
         onOpenSearch: () => {},
         uiDark: true,
@@ -99,6 +108,12 @@ describe('TopHeaderBar UI', () => {
 
     fireEvent.click(screen.getByTestId('open-bookshelf-btn'));
     assert.equal(openedLibrary, 1);
+
+    fireEvent.click(screen.getByTestId('open-journal-vault-btn'));
+    assert.equal(openedJournal, 1);
+
+    fireEvent.click(screen.getByTestId('quick-lock-journal-btn'));
+    assert.equal(lockedJournal, 1);
 
     fireEvent.change(screen.getByLabelText('Notebook title'), {
       target: { value: 'Biochemistry' },

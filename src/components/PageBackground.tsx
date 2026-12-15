@@ -3,16 +3,20 @@ import { NotePage } from '../types/notebook';
 import { getPagePalette } from '../utils/pageColor';
 import { getCornellLayout } from '../utils/pageSizes';
 import {
+  getDiaryLayout,
   getEngineeringLayout,
   getHabitLayout,
   getJournalLayout,
+  getJournalPlannerLayout,
   getMeetingLayout,
+  getMindfulnessLayout,
   getPlannerLayout,
   getStudyLayout,
   getWeeklyLayout,
   resolvePageMarginPx,
   resolvePageSpacingPx,
 } from '../utils/pageTemplates';
+import { formatDisplayDateLabel } from '../utils/journalVault';
 import { computePdfRenderDensity } from '../utils/pdfCache';
 import { cancelPdfCanvasRender, renderPdfPageToCanvas } from '../utils/pdfService';
 
@@ -133,7 +137,7 @@ export const PageBackground: React.FC<PageBackgroundProps> = React.memo(
                   />
                 </pattern>
               )}
-              {page.template === 'dotted' && (
+              {(page.template === 'dotted' || page.template === 'mindfulness') && (
                 <pattern
                   id={patternId}
                   width={spacingPx}
@@ -607,9 +611,9 @@ export const PageBackground: React.FC<PageBackgroundProps> = React.memo(
                           fill={palette.text}
                           fontSize={10}
                           fontWeight={600}
-                          letterSpacing="0.07em"
+                          letterSpacing="0.06em"
                         >
-                          DATE
+                          {page.entryDate ? formatDisplayDateLabel(page.entryDate).toUpperCase() : 'DATE'}
                         </text>
                         <text
                           x={page.width - jrn.pad - 122}
@@ -776,6 +780,616 @@ export const PageBackground: React.FC<PageBackgroundProps> = React.memo(
                           y2={y}
                           stroke={palette.line}
                           strokeOpacity={0.85}
+                          strokeWidth={0.85}
+                        />
+                      );
+                    })}
+                  </>
+                );
+              })()}
+
+            {page.template === 'journal-planner' &&
+              (() => {
+                const jp = getJournalPlannerLayout(page.width, page.height, spacingPx);
+                const innerW = page.width - jp.pad * 2;
+                const leftW = Math.max(80, jp.splitX - jp.pad - 12);
+                const rightX = jp.splitX + 12;
+                const rightW = Math.max(80, page.width - jp.pad - rightX);
+                const bodyTop = jp.highlightBottomY + 14;
+                const schedStart = bodyTop + 32;
+                const maxRows = Math.min(
+                  jp.scheduleHours.length,
+                  Math.max(4, Math.floor((page.height - jp.pad - schedStart) / jp.lineStep))
+                );
+                const prioRows = 3;
+                const prioGap = Math.max(
+                  22,
+                  Math.floor((jp.prioritiesBottomY - (bodyTop + 30)) / prioRows)
+                );
+                const habitRows = 4;
+                const habitGap = Math.max(
+                  20,
+                  Math.floor((jp.habitsBottomY - (jp.prioritiesBottomY + 34)) / habitRows)
+                );
+                const notesStart = jp.habitsBottomY + 34;
+                const notesRows = Math.max(
+                  1,
+                  Math.floor((page.height - jp.pad - notesStart) / jp.lineStep)
+                );
+                const dateLabel = page.entryDate
+                  ? formatDisplayDateLabel(page.entryDate).toUpperCase()
+                  : 'DATE';
+                return (
+                  <>
+                    <line
+                      x1={jp.pad}
+                      y1={jp.headerY}
+                      x2={page.width - jp.pad}
+                      y2={jp.headerY}
+                      stroke={palette.margin}
+                      strokeWidth={1.35}
+                    />
+                    {!isThumbnail && (
+                      <>
+                        <text
+                          x={jp.pad}
+                          y={jp.headerY - 14}
+                          fill={palette.text}
+                          fontSize={11}
+                          fontWeight={700}
+                          letterSpacing="0.09em"
+                        >
+                          DAILY TIME-BLOCK &amp; HABITS
+                        </text>
+                        <text
+                          x={page.width - jp.pad}
+                          y={jp.headerY - 14}
+                          textAnchor="end"
+                          fill={palette.text}
+                          fontSize={10}
+                          fontWeight={600}
+                          letterSpacing="0.06em"
+                        >
+                          {dateLabel}
+                        </text>
+                      </>
+                    )}
+                    {/* Daily Highlight Box */}
+                    <rect
+                      x={jp.pad}
+                      y={jp.headerY + 10}
+                      width={innerW}
+                      height={jp.highlightBottomY - (jp.headerY + 10)}
+                      rx={7}
+                      fill="none"
+                      stroke={palette.margin}
+                      strokeOpacity={0.75}
+                      strokeWidth={1}
+                    />
+                    {!isThumbnail && (
+                      <text
+                        x={jp.pad + 12}
+                        y={jp.headerY + 26}
+                        fill={palette.text}
+                        fontSize={9}
+                        fontWeight={700}
+                        letterSpacing="0.08em"
+                      >
+                        TODAY&apos;S HIGHLIGHT / FOCUS
+                      </text>
+                    )}
+                    {/* Column Divider */}
+                    <line
+                      x1={jp.splitX}
+                      y1={bodyTop}
+                      x2={jp.splitX}
+                      y2={page.height - jp.pad}
+                      stroke={palette.line}
+                      strokeWidth={1.1}
+                    />
+                    {!isThumbnail && (
+                      <>
+                        <text
+                          x={jp.pad}
+                          y={bodyTop + 14}
+                          fill={palette.text}
+                          fontSize={9.5}
+                          fontWeight={700}
+                          letterSpacing="0.08em"
+                        >
+                          HOURLY SCHEDULE
+                        </text>
+                        <text
+                          x={rightX}
+                          y={bodyTop + 14}
+                          fill={palette.text}
+                          fontSize={9.5}
+                          fontWeight={700}
+                          letterSpacing="0.08em"
+                        >
+                          TOP 3 PRIORITIES
+                        </text>
+                      </>
+                    )}
+                    {Array.from({ length: maxRows }, (_, i) => {
+                      const y = schedStart + i * jp.lineStep;
+                      return (
+                        <g key={`jp-h-${i}`}>
+                          <line
+                            x1={jp.pad}
+                            y1={y}
+                            x2={jp.pad + leftW}
+                            y2={y}
+                            stroke={palette.line}
+                            strokeWidth={0.85}
+                          />
+                          {!isThumbnail && (
+                            <text
+                              x={jp.pad + 2}
+                              y={y - 5}
+                              fill={palette.text}
+                              fontSize={9}
+                              fontWeight={600}
+                            >
+                              {jp.scheduleHours[i]}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                    {Array.from({ length: prioRows }, (_, i) => {
+                      const y = bodyTop + 38 + i * prioGap;
+                      return (
+                        <g key={`jp-p-${i}`}>
+                          <rect
+                            x={rightX}
+                            y={y - 12}
+                            width={11}
+                            height={11}
+                            rx={2.5}
+                            fill="none"
+                            stroke={palette.margin}
+                            strokeWidth={1}
+                          />
+                          <line
+                            x1={rightX + 18}
+                            y1={y}
+                            x2={rightX + rightW}
+                            y2={y}
+                            stroke={palette.line}
+                            strokeWidth={0.85}
+                          />
+                        </g>
+                      );
+                    })}
+                    <line
+                      x1={rightX}
+                      y1={jp.prioritiesBottomY + 8}
+                      x2={rightX + rightW}
+                      y2={jp.prioritiesBottomY + 8}
+                      stroke={palette.margin}
+                      strokeWidth={1}
+                    />
+                    {!isThumbnail && (
+                      <text
+                        x={rightX}
+                        y={jp.prioritiesBottomY + 26}
+                        fill={palette.text}
+                        fontSize={9.5}
+                        fontWeight={700}
+                        letterSpacing="0.08em"
+                      >
+                        HABITS &amp; HYDRATION
+                      </text>
+                    )}
+                    {Array.from({ length: habitRows }, (_, i) => {
+                      const y = jp.prioritiesBottomY + 46 + i * habitGap;
+                      if (y >= jp.habitsBottomY - 12) return null;
+                      return (
+                        <g key={`jp-hb-${i}`}>
+                          <circle
+                            cx={rightX + 5.5}
+                            cy={y - 4.5}
+                            r={5}
+                            fill="none"
+                            stroke={palette.margin}
+                            strokeWidth={0.95}
+                          />
+                          <line
+                            x1={rightX + 16}
+                            y1={y}
+                            x2={rightX + rightW}
+                            y2={y}
+                            stroke={palette.line}
+                            strokeWidth={0.85}
+                          />
+                        </g>
+                      );
+                    })}
+                    {/* Hydration 8 drops */}
+                    {Array.from({ length: 8 }, (_, w) => (
+                      <circle
+                        key={`jp-w-${w}`}
+                        cx={rightX + 8 + w * 18}
+                        cy={jp.habitsBottomY - 6}
+                        r={4.5}
+                        fill="none"
+                        stroke={palette.line}
+                        strokeWidth={1}
+                      />
+                    ))}
+                    <line
+                      x1={rightX}
+                      y1={jp.habitsBottomY + 8}
+                      x2={rightX + rightW}
+                      y2={jp.habitsBottomY + 8}
+                      stroke={palette.margin}
+                      strokeWidth={1}
+                    />
+                    {!isThumbnail && (
+                      <text
+                        x={rightX}
+                        y={jp.habitsBottomY + 24}
+                        fill={palette.text}
+                        fontSize={9.5}
+                        fontWeight={700}
+                        letterSpacing="0.08em"
+                      >
+                        NOTES &amp; EVENING CHECK
+                      </text>
+                    )}
+                    {Array.from({ length: notesRows }, (_, i) => {
+                      const y = notesStart + i * jp.lineStep;
+                      return (
+                        <line
+                          key={`jp-n-${i}`}
+                          x1={rightX}
+                          y1={y}
+                          x2={rightX + rightW}
+                          y2={y}
+                          stroke={palette.line}
+                          strokeWidth={0.85}
+                        />
+                      );
+                    })}
+                  </>
+                );
+              })()}
+
+            {page.template === 'diary' &&
+              (() => {
+                const dry = getDiaryLayout(page.width, page.height, spacingPx);
+                const innerW = page.width - dry.pad * 2;
+                const firstLineY = dry.metaBottomY + dry.lineStep;
+                const ruledCount = Math.max(
+                  3,
+                  Math.floor((dry.footerTopY - 12 - firstLineY) / dry.lineStep)
+                );
+                const dateLabel = page.entryDate
+                  ? formatDisplayDateLabel(page.entryDate).toUpperCase()
+                  : 'DATE / DAY';
+                return (
+                  <>
+                    <line
+                      x1={dry.pad}
+                      y1={dry.headerY}
+                      x2={page.width - dry.pad}
+                      y2={dry.headerY}
+                      stroke={palette.margin}
+                      strokeWidth={1.35}
+                    />
+                    <line
+                      x1={dry.pad}
+                      y1={dry.metaBottomY}
+                      x2={page.width - dry.pad}
+                      y2={dry.metaBottomY}
+                      stroke={palette.line}
+                      strokeWidth={0.95}
+                    />
+                    {marginLeftPx > 0 && marginLeftPx < page.width - 24 && (
+                      <line
+                        x1={marginLeftPx}
+                        y1={dry.metaBottomY}
+                        x2={marginLeftPx}
+                        y2={dry.footerTopY - 12}
+                        stroke={palette.margin}
+                        strokeOpacity={0.7}
+                        strokeWidth={1.1}
+                      />
+                    )}
+                    {!isThumbnail && (
+                      <>
+                        <text
+                          x={dry.pad}
+                          y={dry.headerY - 14}
+                          fill={palette.text}
+                          fontSize={11}
+                          fontWeight={700}
+                          letterSpacing="0.09em"
+                        >
+                          CLASSIC DIARY
+                        </text>
+                        <text
+                          x={page.width - dry.pad}
+                          y={dry.headerY - 14}
+                          textAnchor="end"
+                          fill={palette.text}
+                          fontSize={10}
+                          fontWeight={600}
+                          letterSpacing="0.06em"
+                        >
+                          {dateLabel}
+                        </text>
+                        <text
+                          x={dry.pad + 4}
+                          y={dry.metaBottomY - 11}
+                          fill={palette.text}
+                          fontSize={9}
+                          fontWeight={600}
+                          letterSpacing="0.07em"
+                        >
+                          WEATHER / PLACE
+                        </text>
+                        <text
+                          x={page.width - dry.pad - 128}
+                          y={dry.metaBottomY - 11}
+                          fill={palette.text}
+                          fontSize={9}
+                          fontWeight={600}
+                          letterSpacing="0.07em"
+                        >
+                          MOOD
+                        </text>
+                      </>
+                    )}
+                    {[0, 1, 2, 3, 4].map((m) => (
+                      <circle
+                        key={`dry-m-${m}`}
+                        cx={page.width - dry.pad - 76 + m * 16}
+                        cy={dry.metaBottomY - 15}
+                        r={5}
+                        fill="none"
+                        stroke={palette.line}
+                        strokeWidth={1}
+                      />
+                    ))}
+                    {Array.from({ length: ruledCount }, (_, i) => {
+                      const y = firstLineY + i * dry.lineStep;
+                      return (
+                        <line
+                          key={`dry-l-${i}`}
+                          x1={dry.pad}
+                          y1={y}
+                          x2={page.width - dry.pad}
+                          y2={y}
+                          stroke={palette.line}
+                          strokeWidth={0.9}
+                        />
+                      );
+                    })}
+                    <rect
+                      x={dry.pad}
+                      y={dry.footerTopY}
+                      width={innerW}
+                      height={Math.max(38, page.height - dry.pad - dry.footerTopY)}
+                      rx={7}
+                      fill="none"
+                      stroke={palette.margin}
+                      strokeOpacity={0.75}
+                      strokeWidth={1}
+                    />
+                    {!isThumbnail && (
+                      <text
+                        x={dry.pad + 12}
+                        y={dry.footerTopY + 20}
+                        fill={palette.text}
+                        fontSize={9}
+                        fontWeight={700}
+                        letterSpacing="0.08em"
+                      >
+                        ONE-LINE MEMORY OF TODAY
+                      </text>
+                    )}
+                  </>
+                );
+              })()}
+
+            {page.template === 'mindfulness' &&
+              (() => {
+                const mf = getMindfulnessLayout(page.width, page.height, spacingPx);
+                const innerW = page.width - mf.pad * 2;
+                const cardGap = 14;
+                const cardW = (innerW - cardGap) * 0.5;
+                const rightX = mf.pad + cardW + cardGap;
+                const cardTop = mf.headerY + 12;
+                const cardH = Math.max(76, mf.cardsBottomY - cardTop);
+                const cardLines = Math.max(2, Math.floor((cardH - 32) / mf.lineStep));
+                const dumpH = Math.max(100, mf.dumpBottomY - mf.dumpTopY);
+                const reframeH = Math.max(76, page.height - mf.pad - mf.reframeTopY);
+                const reframeLines = Math.max(2, Math.floor((reframeH - 34) / mf.lineStep));
+                const dateLabel = page.entryDate
+                  ? formatDisplayDateLabel(page.entryDate).toUpperCase()
+                  : 'DATE';
+                return (
+                  <>
+                    <line
+                      x1={mf.pad}
+                      y1={mf.headerY}
+                      x2={page.width - mf.pad}
+                      y2={mf.headerY}
+                      stroke={palette.margin}
+                      strokeWidth={1.35}
+                    />
+                    {!isThumbnail && (
+                      <>
+                        <text
+                          x={mf.pad}
+                          y={mf.headerY - 14}
+                          fill={palette.text}
+                          fontSize={11}
+                          fontWeight={700}
+                          letterSpacing="0.09em"
+                        >
+                          MINDFULNESS CHECK-IN
+                        </text>
+                        <text
+                          x={mf.splitX - 36}
+                          y={mf.headerY - 14}
+                          fill={palette.text}
+                          fontSize={9.5}
+                          fontWeight={600}
+                          letterSpacing="0.06em"
+                        >
+                          {dateLabel}
+                        </text>
+                        <text
+                          x={page.width - mf.pad - 126}
+                          y={mf.headerY - 14}
+                          fill={palette.text}
+                          fontSize={9}
+                          fontWeight={600}
+                          letterSpacing="0.07em"
+                        >
+                          ENERGY
+                        </text>
+                      </>
+                    )}
+                    {[0, 1, 2, 3, 4].map((e) => (
+                      <circle
+                        key={`mf-en-${e}`}
+                        cx={page.width - mf.pad - 74 + e * 16}
+                        cy={mf.headerY - 18}
+                        r={5}
+                        fill="none"
+                        stroke={palette.margin}
+                        strokeWidth={1}
+                      />
+                    ))}
+                    <rect
+                      x={mf.pad}
+                      y={cardTop}
+                      width={cardW}
+                      height={cardH}
+                      rx={8}
+                      fill="none"
+                      stroke={palette.line}
+                      strokeWidth={1}
+                    />
+                    <rect
+                      x={rightX}
+                      y={cardTop}
+                      width={cardW}
+                      height={cardH}
+                      rx={8}
+                      fill="none"
+                      stroke={palette.line}
+                      strokeWidth={1}
+                    />
+                    {!isThumbnail && (
+                      <>
+                        <text
+                          x={mf.pad + 12}
+                          y={cardTop + 20}
+                          fill={palette.text}
+                          fontSize={9}
+                          fontWeight={700}
+                          letterSpacing="0.08em"
+                        >
+                          HOW I FEEL RIGHT NOW
+                        </text>
+                        <text
+                          x={rightX + 12}
+                          y={cardTop + 20}
+                          fill={palette.text}
+                          fontSize={9}
+                          fontWeight={700}
+                          letterSpacing="0.08em"
+                        >
+                          WHAT I CAN CONTROL TODAY
+                        </text>
+                      </>
+                    )}
+                    {Array.from({ length: cardLines }, (_, i) => {
+                      const y = cardTop + 40 + i * mf.lineStep;
+                      if (y >= mf.cardsBottomY - 6) return null;
+                      return (
+                        <g key={`mf-c-${i}`}>
+                          <line
+                            x1={mf.pad + 12}
+                            y1={y}
+                            x2={mf.pad + cardW - 12}
+                            y2={y}
+                            stroke={palette.line}
+                            strokeWidth={0.8}
+                          />
+                          <line
+                            x1={rightX + 12}
+                            y1={y}
+                            x2={rightX + cardW - 12}
+                            y2={y}
+                            stroke={palette.line}
+                            strokeWidth={0.8}
+                          />
+                        </g>
+                      );
+                    })}
+                    {/* Brain Dump Dot-Grid Canvas */}
+                    <rect
+                      x={mf.pad}
+                      y={mf.dumpTopY}
+                      width={innerW}
+                      height={dumpH}
+                      rx={8}
+                      fill={`url(#${patternId})`}
+                      stroke={palette.line}
+                      strokeWidth={1}
+                    />
+                    {!isThumbnail && (
+                      <text
+                        x={mf.pad + 12}
+                        y={mf.dumpTopY + 20}
+                        fill={palette.text}
+                        fontSize={9.5}
+                        fontWeight={700}
+                        letterSpacing="0.08em"
+                      >
+                        BRAIN DUMP &amp; MENTAL CLARITY
+                      </text>
+                    )}
+                    {/* Evening Reframe Box */}
+                    <rect
+                      x={mf.pad}
+                      y={mf.reframeTopY}
+                      width={innerW}
+                      height={reframeH}
+                      rx={8}
+                      fill="none"
+                      stroke={palette.margin}
+                      strokeOpacity={0.75}
+                      strokeWidth={1.1}
+                    />
+                    {!isThumbnail && (
+                      <text
+                        x={mf.pad + 12}
+                        y={mf.reframeTopY + 20}
+                        fill={palette.text}
+                        fontSize={9.5}
+                        fontWeight={700}
+                        letterSpacing="0.08em"
+                      >
+                        STOIC REFRAME &amp; EVENING LESSON
+                      </text>
+                    )}
+                    {Array.from({ length: reframeLines }, (_, i) => {
+                      const y = mf.reframeTopY + 38 + i * mf.lineStep;
+                      return (
+                        <line
+                          key={`mf-rf-${i}`}
+                          x1={mf.pad + 12}
+                          y1={y}
+                          x2={page.width - mf.pad - 12}
+                          y2={y}
+                          stroke={palette.line}
                           strokeWidth={0.85}
                         />
                       );

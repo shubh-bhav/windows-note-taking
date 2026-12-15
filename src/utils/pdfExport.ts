@@ -5,16 +5,20 @@ import { getStrokeDashArray, isClosedShapeKind } from './shapeGeometry';
 import { getPagePalette, isDarkPageTheme } from './pageColor';
 import { getCornellLayout } from './pageSizes';
 import {
+  getDiaryLayout,
   getEngineeringLayout,
   getHabitLayout,
   getJournalLayout,
+  getJournalPlannerLayout,
   getMeetingLayout,
+  getMindfulnessLayout,
   getPlannerLayout,
   getStudyLayout,
   getWeeklyLayout,
   resolvePageMarginPx,
   resolvePageSpacingPx,
 } from './pageTemplates';
+import { formatDisplayDateLabel } from './journalVault';
 import { getPdfAsset } from './storage';
 
 const STICKY_PDF_COLORS: Record<
@@ -533,6 +537,262 @@ export async function exportNotebookToPdf(
           font: helveticaFont,
           color: labelColor,
         });
+      } else if (page.template === 'journal-planner') {
+        const jp = getJournalPlannerLayout(page.width, page.height, spacingPx);
+        const pad = jp.pad * scaleToPdf;
+        const headerY = jp.headerY * scaleToPdf;
+        const highlightBottom = jp.highlightBottomY * scaleToPdf;
+        const splitX = jp.splitX * scaleToPdf;
+        const prioritiesBottom = jp.prioritiesBottomY * scaleToPdf;
+        const habitsBottom = jp.habitsBottomY * scaleToPdf;
+        const step = jp.lineStep * scaleToPdf;
+        const innerW = pdfW - pad * 2;
+        const leftEnd = splitX - 12 * scaleToPdf;
+        const rightStart = splitX + 12 * scaleToPdf;
+        const bodyTop = highlightBottom + 14 * scaleToPdf;
+
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - headerY },
+          end: { x: pdfW - pad, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        pdfPage.drawText('DAILY TIME-BLOCK & HABITS', {
+          x: pad,
+          y: pdfH - headerY + 10 * scaleToPdf,
+          size: 8.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        if (page.entryDate) {
+          pdfPage.drawText(formatDisplayDateLabel(page.entryDate), {
+            x: pdfW - pad - 110 * scaleToPdf,
+            y: pdfH - headerY + 10 * scaleToPdf,
+            size: 7.5,
+            font: helveticaFont,
+            color: labelColor,
+          });
+        }
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pdfH - highlightBottom,
+          width: innerW,
+          height: Math.max(20, highlightBottom - (headerY + 10 * scaleToPdf)),
+          borderColor: marginColor,
+          borderWidth: 0.75,
+        });
+        pdfPage.drawLine({
+          start: { x: splitX, y: pad },
+          end: { x: splitX, y: pdfH - bodyTop },
+          thickness: 0.8,
+          color: lineColor,
+        });
+        const schedStart = bodyTop + 32 * scaleToPdf;
+        const maxRows = Math.min(
+          jp.scheduleHours.length,
+          Math.max(4, Math.floor((pdfH - pad - schedStart) / step))
+        );
+        for (let i = 0; i < maxRows; i++) {
+          const y = schedStart + i * step;
+          pdfPage.drawLine({
+            start: { x: pad, y: pdfH - y },
+            end: { x: leftEnd, y: pdfH - y },
+            thickness: 0.55,
+            color: lineColor,
+          });
+          pdfPage.drawText(jp.scheduleHours[i], {
+            x: pad + 2,
+            y: pdfH - y + 4 * scaleToPdf,
+            size: 6.5,
+            font: helveticaFont,
+            color: labelColor,
+          });
+        }
+        pdfPage.drawText('TOP 3 PRIORITIES', {
+          x: rightStart,
+          y: pdfH - (bodyTop + 14 * scaleToPdf),
+          size: 7,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawLine({
+          start: { x: rightStart, y: pdfH - prioritiesBottom - 8 * scaleToPdf },
+          end: { x: pdfW - pad, y: pdfH - prioritiesBottom - 8 * scaleToPdf },
+          thickness: 0.75,
+          color: marginColor,
+        });
+        pdfPage.drawText('HABITS & HYDRATION', {
+          x: rightStart,
+          y: pdfH - (prioritiesBottom + 26 * scaleToPdf),
+          size: 7,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawLine({
+          start: { x: rightStart, y: pdfH - habitsBottom - 8 * scaleToPdf },
+          end: { x: pdfW - pad, y: pdfH - habitsBottom - 8 * scaleToPdf },
+          thickness: 0.75,
+          color: marginColor,
+        });
+        for (let y = habitsBottom + 34 * scaleToPdf; y < pdfH - pad; y += step) {
+          pdfPage.drawLine({
+            start: { x: rightStart, y: pdfH - y },
+            end: { x: pdfW - pad, y: pdfH - y },
+            thickness: 0.55,
+            color: lineColor,
+          });
+        }
+      } else if (page.template === 'diary') {
+        const dry = getDiaryLayout(page.width, page.height, spacingPx);
+        const pad = dry.pad * scaleToPdf;
+        const headerY = dry.headerY * scaleToPdf;
+        const metaBottom = dry.metaBottomY * scaleToPdf;
+        const footerTop = dry.footerTopY * scaleToPdf;
+        const step = dry.lineStep * scaleToPdf;
+        const innerW = pdfW - pad * 2;
+
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - headerY },
+          end: { x: pdfW - pad, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - metaBottom },
+          end: { x: pdfW - pad, y: pdfH - metaBottom },
+          thickness: 0.7,
+          color: lineColor,
+        });
+        pdfPage.drawText('CLASSIC DIARY', {
+          x: pad,
+          y: pdfH - headerY + 10 * scaleToPdf,
+          size: 8.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        if (page.entryDate) {
+          pdfPage.drawText(formatDisplayDateLabel(page.entryDate), {
+            x: pdfW - pad - 110 * scaleToPdf,
+            y: pdfH - headerY + 10 * scaleToPdf,
+            size: 7.5,
+            font: helveticaFont,
+            color: labelColor,
+          });
+        }
+        if (marginLeftPx > 0 && marginLeftPx < page.width - 24) {
+          const mx = marginLeftPx * scaleToPdf;
+          pdfPage.drawLine({
+            start: { x: mx, y: pdfH - footerTop + 12 * scaleToPdf },
+            end: { x: mx, y: pdfH - metaBottom },
+            thickness: 0.8,
+            color: marginColor,
+            opacity: 0.7,
+          });
+        }
+        for (let y = metaBottom + step; y < footerTop - 10 * scaleToPdf; y += step) {
+          pdfPage.drawLine({
+            start: { x: pad, y: pdfH - y },
+            end: { x: pdfW - pad, y: pdfH - y },
+            thickness: 0.6,
+            color: lineColor,
+          });
+        }
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pad,
+          width: innerW,
+          height: Math.max(28, pdfH - pad - footerTop),
+          borderColor: marginColor,
+          borderWidth: 0.8,
+        });
+        pdfPage.drawText('ONE-LINE MEMORY OF TODAY', {
+          x: pad + 10 * scaleToPdf,
+          y: pdfH - (footerTop + 18 * scaleToPdf),
+          size: 7,
+          font: helveticaFont,
+          color: labelColor,
+        });
+      } else if (page.template === 'mindfulness') {
+        const mf = getMindfulnessLayout(page.width, page.height, spacingPx);
+        const pad = mf.pad * scaleToPdf;
+        const headerY = mf.headerY * scaleToPdf;
+        const cardTop = headerY + 12 * scaleToPdf;
+        const cardBottom = mf.cardsBottomY * scaleToPdf;
+        const dumpTop = mf.dumpTopY * scaleToPdf;
+        const dumpBottom = mf.dumpBottomY * scaleToPdf;
+        const reframeTop = mf.reframeTopY * scaleToPdf;
+        const step = mf.lineStep * scaleToPdf;
+        const innerW = pdfW - pad * 2;
+        const cardW = (innerW - 14 * scaleToPdf) * 0.5;
+        const rightX = pad + cardW + 14 * scaleToPdf;
+
+        pdfPage.drawLine({
+          start: { x: pad, y: pdfH - headerY },
+          end: { x: pdfW - pad, y: pdfH - headerY },
+          thickness: 1,
+          color: marginColor,
+        });
+        pdfPage.drawText('MINDFULNESS CHECK-IN', {
+          x: pad,
+          y: pdfH - headerY + 10 * scaleToPdf,
+          size: 8.5,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pdfH - cardBottom,
+          width: cardW,
+          height: Math.max(40, cardBottom - cardTop),
+          borderColor: lineColor,
+          borderWidth: 0.75,
+        });
+        pdfPage.drawRectangle({
+          x: rightX,
+          y: pdfH - cardBottom,
+          width: cardW,
+          height: Math.max(40, cardBottom - cardTop),
+          borderColor: lineColor,
+          borderWidth: 0.75,
+        });
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pdfH - dumpBottom,
+          width: innerW,
+          height: Math.max(50, dumpBottom - dumpTop),
+          borderColor: lineColor,
+          borderWidth: 0.75,
+        });
+        pdfPage.drawText('BRAIN DUMP & MENTAL CLARITY', {
+          x: pad + 10 * scaleToPdf,
+          y: pdfH - (dumpTop + 18 * scaleToPdf),
+          size: 7,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        pdfPage.drawRectangle({
+          x: pad,
+          y: pad,
+          width: innerW,
+          height: Math.max(36, pdfH - pad - reframeTop),
+          borderColor: marginColor,
+          borderWidth: 0.85,
+        });
+        pdfPage.drawText('STOIC REFRAME & EVENING LESSON', {
+          x: pad + 10 * scaleToPdf,
+          y: pdfH - (reframeTop + 18 * scaleToPdf),
+          size: 7,
+          font: helveticaFont,
+          color: labelColor,
+        });
+        for (let y = reframeTop + 34 * scaleToPdf; y < pdfH - pad - 6 * scaleToPdf; y += step) {
+          pdfPage.drawLine({
+            start: { x: pad + 10 * scaleToPdf, y: pdfH - y },
+            end: { x: pdfW - pad - 10 * scaleToPdf, y: pdfH - y },
+            thickness: 0.55,
+            color: lineColor,
+          });
+        }
       } else if (page.template === 'habit') {
         const hab = getHabitLayout(page.width, page.height, spacingPx);
         const pad = hab.pad * scaleToPdf;

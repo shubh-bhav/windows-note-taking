@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, X } from 'lucide-react';
+import { Lock, Plus, X } from 'lucide-react';
 import { Notebook } from '../types/notebook';
 import { resolveNotebookCover } from '../utils/bookshelf';
 
@@ -9,6 +9,8 @@ interface NotebookTabStripProps {
   onSelectTab: (notebookId: string) => void;
   onCloseTab: (notebookId: string) => void;
   onOpenBookshelf: () => void;
+  isJournalVaultUnlocked?: boolean;
+  onLockJournalVault?: () => void;
 }
 
 export const NotebookTabStrip: React.FC<NotebookTabStripProps> = ({
@@ -17,6 +19,8 @@ export const NotebookTabStrip: React.FC<NotebookTabStripProps> = ({
   onSelectTab,
   onCloseTab,
   onOpenBookshelf,
+  isJournalVaultUnlocked = false,
+  onLockJournalVault,
 }) => {
   if (openNotebooks.length === 0) return null;
 
@@ -49,11 +53,19 @@ export const NotebookTabStrip: React.FC<NotebookTabStripProps> = ({
                 className="absolute inset-x-1.5 bottom-0 h-[2px] rounded-full bg-[var(--studio-accent-solid)]"
               />
             )}
-            <span
-              aria-hidden="true"
-              style={{ background: cover.surface }}
-              className="w-2 h-3 rounded-[2px] border border-black/20 dark:border-white/15 shrink-0"
-            />
+            {nb.isPrivateJournal ? (
+              <Lock
+                aria-hidden="true"
+                size={11}
+                className="text-[var(--studio-accent-text)] shrink-0"
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                style={{ background: cover.surface }}
+                className="w-2 h-3 rounded-[2px] border border-black/20 dark:border-white/15 shrink-0"
+              />
+            )}
             <span className="text-[12px] font-medium truncate whitespace-nowrap">
               {nb.title}
             </span>
@@ -88,6 +100,18 @@ export const NotebookTabStrip: React.FC<NotebookTabStripProps> = ({
         <Plus size={13} />
         <span>Open</span>
       </button>
+
+      {isJournalVaultUnlocked && onLockJournalVault && (
+        <button
+          type="button"
+          onClick={onLockJournalVault}
+          title="Lock Private Journal"
+          className="ml-auto h-[26px] px-2.5 rounded-md flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 whitespace-nowrap shrink-0 transition-colors"
+        >
+          <Lock size={11} />
+          <span>Lock Journal</span>
+        </button>
+      )}
     </div>
   );
 };

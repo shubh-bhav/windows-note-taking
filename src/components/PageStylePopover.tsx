@@ -130,6 +130,40 @@ export const TemplateMiniGlyph: React.FC<{ template: PageTemplate; className?: s
       </svg>
     );
   }
+  if (template === 'journal-planner') {
+    return (
+      <svg viewBox="0 0 18 18" className={className} aria-hidden="true">
+        <rect x="2.5" y="2.5" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <line x1="2.5" y1="6" x2="15.5" y2="6" stroke="currentColor" strokeWidth="1" />
+        <line x1="9" y1="6" x2="9" y2="15.5" stroke="currentColor" strokeWidth="1" />
+        <line x1="4" y1="8.8" x2="7.5" y2="8.8" stroke="currentColor" strokeWidth="0.9" />
+        <line x1="4" y1="11.6" x2="7.5" y2="11.6" stroke="currentColor" strokeWidth="0.9" />
+        <rect x="10.4" y="7.8" width="1.8" height="1.8" rx="0.4" fill="none" stroke="currentColor" strokeWidth="0.9" />
+        <rect x="10.4" y="11" width="1.8" height="1.8" rx="0.4" fill="none" stroke="currentColor" strokeWidth="0.9" />
+      </svg>
+    );
+  }
+  if (template === 'diary') {
+    return (
+      <svg viewBox="0 0 18 18" className={className} aria-hidden="true">
+        <rect x="2.5" y="2.5" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <line x1="5.2" y1="2.5" x2="5.2" y2="15.5" stroke="currentColor" strokeWidth="0.9" />
+        <line x1="2.5" y1="5.6" x2="15.5" y2="5.6" stroke="currentColor" strokeWidth="1" />
+        <line x1="6.4" y1="8.4" x2="14" y2="8.4" stroke="currentColor" strokeWidth="0.9" />
+        <line x1="6.4" y1="11.1" x2="14" y2="11.1" stroke="currentColor" strokeWidth="0.9" />
+        <line x1="6.4" y1="13.8" x2="14" y2="13.8" stroke="currentColor" strokeWidth="0.9" />
+      </svg>
+    );
+  }
+  if (template === 'mindfulness') {
+    return (
+      <svg viewBox="0 0 18 18" className={className} aria-hidden="true">
+        <rect x="2.5" y="2.5" width="13" height="13" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <circle cx="9" cy="6.2" r="2.1" fill="none" stroke="currentColor" strokeWidth="1" />
+        <rect x="4" y="9.8" width="10" height="4" rx="0.8" fill="none" stroke="currentColor" strokeWidth="0.95" />
+      </svg>
+    );
+  }
   if (template === 'habit') {
     return (
       <svg viewBox="0 0 18 18" className={className} aria-hidden="true">

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookHeart,
   Bookmark,
   Check,
   FileDown,
@@ -13,6 +14,7 @@ import {
   FolderPlus,
   LayoutGrid,
   LayoutList,
+  Lock,
   MoreVertical,
   Palette,
   Pencil,
@@ -117,6 +119,8 @@ interface BookshelfLibraryModalProps {
   onSetUiDark: (dark: boolean) => void;
   studioTheme: StudioThemeId;
   onChangeStudioTheme: (theme: StudioThemeId) => void;
+  onOpenJournalVault?: () => void;
+  isJournalVaultUnlocked?: boolean;
 }
 
 const SORT_OPTIONS: Array<StudioSelectOption<BookshelfSort>> = [
@@ -161,6 +165,8 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
   onSetUiDark,
   studioTheme,
   onChangeStudioTheme,
+  onOpenJournalVault,
+  isJournalVaultUnlocked = false,
 }) => {
   const [filter, setFilter] = useState<BookshelfFilter | 'templates'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -565,6 +571,27 @@ export const BookshelfLibraryModal: React.FC<BookshelfLibraryModalProps> = ({
                   {folderCounts.trash}
                 </span>
               </button>
+
+              {onOpenJournalVault && (
+                <button
+                  type="button"
+                  data-testid="bookshelf-open-journal-vault"
+                  onClick={onOpenJournalVault}
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl flex items-center justify-between text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:bg-[var(--studio-accent-soft)] hover:text-[var(--studio-accent-text)] transition-colors border border-transparent hover:border-[var(--studio-accent-ring)]"
+                >
+                  <span className="flex items-center gap-2.5">
+                    {isJournalVaultUnlocked ? (
+                      <BookHeart className="w-4 h-4 text-[var(--studio-accent-text)] shrink-0" />
+                    ) : (
+                      <Lock className="w-4 h-4 text-[var(--studio-accent-text)] shrink-0" />
+                    )}
+                    <span>Private Journal</span>
+                  </span>
+                  <span className="text-[10px] font-medium text-zinc-400 dark:text-zinc-500">
+                    {isJournalVaultUnlocked ? 'Unlocked' : 'Locked'}
+                  </span>
+                </button>
+              )}
             </nav>
 
             {/* User Folders */}

@@ -4,10 +4,13 @@ import { NotePage } from '../types/notebook';
 import {
   PAGE_TEMPLATE_META,
   formatPomodoroClock,
+  getDiaryLayout,
   getEngineeringLayout,
   getHabitLayout,
   getJournalLayout,
+  getJournalPlannerLayout,
   getMeetingLayout,
+  getMindfulnessLayout,
   getPlannerLayout,
   getStudyLayout,
   getWeeklyLayout,
@@ -39,9 +42,10 @@ test('resolves template-specific default and clamped custom spacing & margins', 
   assert.equal(resolvePageSpacingPx({ template: 'ruled', lineSpacingPx: 8 }), 16);
 
   assert.equal(resolvePageMarginPx({ template: 'ruled' }), 76);
+  assert.equal(resolvePageMarginPx({ template: 'diary' }), 72);
   assert.equal(resolvePageMarginPx({ template: 'ruled', marginLeftPx: 0 }), 0);
   assert.equal(resolvePageMarginPx({ template: 'grid', marginLeftPx: 220 }), 140);
-  assert.equal(PAGE_TEMPLATE_META.length, 12);
+  assert.equal(PAGE_TEMPLATE_META.length, 15);
 });
 
 test('computes valid planner, weekly, journal, habit, meeting, engineering, and study layouts within page bounds', () => {
@@ -85,6 +89,21 @@ test('computes valid planner, weekly, journal, habit, meeting, engineering, and 
   assert.ok(study.cueX > 200 && study.cueX < 400);
   assert.ok(study.summaryY > study.headerY);
   assert.equal(study.lineStep, 26);
+
+  const jp = getJournalPlannerLayout(816, 1056, 26);
+  assert.ok(jp.highlightBottomY > jp.headerY);
+  assert.ok(jp.habitsBottomY > jp.prioritiesBottomY);
+  assert.equal(jp.scheduleHours[0], '06:00');
+  assert.equal(jp.scheduleHours[jp.scheduleHours.length - 1], '21:00');
+
+  const diary = getDiaryLayout(816, 1056, 30);
+  assert.ok(diary.metaBottomY > diary.headerY);
+  assert.ok(diary.footerTopY > diary.metaBottomY);
+
+  const mindful = getMindfulnessLayout(816, 1056, 28);
+  assert.ok(mindful.cardsBottomY > mindful.headerY);
+  assert.ok(mindful.dumpBottomY > mindful.dumpTopY);
+  assert.ok(mindful.reframeTopY > mindful.dumpBottomY);
 });
 
 test('pairPagesIntoSpreads groups facing pages cleanly including trailing odd page', () => {

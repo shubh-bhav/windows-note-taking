@@ -3,10 +3,13 @@ import { NotePage, PageImage, PageText, StickyNote, StickyNoteColor } from '../t
 import { getPagePalette, isDarkPageTheme } from './pageColor';
 import { getCornellLayout } from './pageSizes';
 import {
+  getDiaryLayout,
   getEngineeringLayout,
   getHabitLayout,
   getJournalLayout,
+  getJournalPlannerLayout,
   getMeetingLayout,
+  getMindfulnessLayout,
   getPlannerLayout,
   getStudyLayout,
   getWeeklyLayout,
@@ -411,6 +414,90 @@ function drawPaperTemplate(ctx: CanvasRenderingContext2D, page: NotePage): void 
       ctx.lineTo(page.width - jrn.pad - 12, y);
       ctx.stroke();
     }
+  } else if (page.template === 'journal-planner') {
+    const jp = getJournalPlannerLayout(page.width, page.height, spacingPx);
+    const innerW = page.width - jp.pad * 2;
+    const bodyTop = jp.highlightBottomY + 14;
+    const rightX = jp.splitX + 12;
+    ctx.strokeStyle = palette.margin;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(jp.pad, jp.headerY);
+    ctx.lineTo(page.width - jp.pad, jp.headerY);
+    ctx.stroke();
+    ctx.strokeRect(jp.pad, jp.headerY + 10, innerW, jp.highlightBottomY - (jp.headerY + 10));
+    ctx.strokeStyle = palette.line;
+    ctx.beginPath();
+    ctx.moveTo(jp.splitX, bodyTop);
+    ctx.lineTo(jp.splitX, page.height - jp.pad);
+    ctx.stroke();
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('DAILY TIME-BLOCK & HABITS', jp.pad, jp.headerY - 14);
+    const schedStart = bodyTop + 32;
+    const maxRows = Math.min(
+      jp.scheduleHours.length,
+      Math.max(4, Math.floor((page.height - jp.pad - schedStart) / jp.lineStep))
+    );
+    for (let i = 0; i < maxRows; i++) {
+      const y = schedStart + i * jp.lineStep;
+      ctx.beginPath();
+      ctx.moveTo(jp.pad, y);
+      ctx.lineTo(jp.splitX - 12, y);
+      ctx.stroke();
+    }
+    for (let y = jp.habitsBottomY + 34; y < page.height - jp.pad; y += jp.lineStep) {
+      ctx.beginPath();
+      ctx.moveTo(rightX, y);
+      ctx.lineTo(page.width - jp.pad, y);
+      ctx.stroke();
+    }
+  } else if (page.template === 'diary') {
+    const dry = getDiaryLayout(page.width, page.height, spacingPx);
+    const innerW = page.width - dry.pad * 2;
+    ctx.strokeStyle = palette.margin;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(dry.pad, dry.headerY);
+    ctx.lineTo(page.width - dry.pad, dry.headerY);
+    ctx.stroke();
+    ctx.strokeStyle = palette.line;
+    ctx.beginPath();
+    ctx.moveTo(dry.pad, dry.metaBottomY);
+    ctx.lineTo(page.width - dry.pad, dry.metaBottomY);
+    ctx.stroke();
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('CLASSIC DIARY', dry.pad, dry.headerY - 14);
+    for (let y = dry.metaBottomY + dry.lineStep; y < dry.footerTopY - 12; y += dry.lineStep) {
+      ctx.beginPath();
+      ctx.moveTo(dry.pad, y);
+      ctx.lineTo(page.width - dry.pad, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = palette.margin;
+    ctx.strokeRect(dry.pad, dry.footerTopY, innerW, Math.max(38, page.height - dry.pad - dry.footerTopY));
+  } else if (page.template === 'mindfulness') {
+    const mf = getMindfulnessLayout(page.width, page.height, spacingPx);
+    const innerW = page.width - mf.pad * 2;
+    const cardW = (innerW - 14) * 0.5;
+    const cardTop = mf.headerY + 12;
+    const cardH = Math.max(76, mf.cardsBottomY - cardTop);
+    ctx.strokeStyle = palette.margin;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(mf.pad, mf.headerY);
+    ctx.lineTo(page.width - mf.pad, mf.headerY);
+    ctx.stroke();
+    ctx.fillStyle = palette.text;
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('MINDFULNESS CHECK-IN', mf.pad, mf.headerY - 14);
+    ctx.strokeStyle = palette.line;
+    ctx.strokeRect(mf.pad, cardTop, cardW, cardH);
+    ctx.strokeRect(mf.pad + cardW + 14, cardTop, cardW, cardH);
+    ctx.strokeRect(mf.pad, mf.dumpTopY, innerW, Math.max(100, mf.dumpBottomY - mf.dumpTopY));
+    ctx.strokeStyle = palette.margin;
+    ctx.strokeRect(mf.pad, mf.reframeTopY, innerW, Math.max(76, page.height - mf.pad - mf.reframeTopY));
   } else if (page.template === 'habit') {
     const hab = getHabitLayout(page.width, page.height, spacingPx);
     const gridW = page.width - hab.pad * 2;

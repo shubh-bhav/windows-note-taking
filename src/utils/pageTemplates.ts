@@ -85,6 +85,33 @@ export const PAGE_TEMPLATE_META: PageTemplateMeta[] = [
     supportsMargin: false,
   },
   {
+    id: 'journal-planner',
+    label: 'Time-Block & Habits',
+    shortLabel: 'Time-Blk',
+    defaultSpacingPx: 26,
+    defaultMarginPx: 0,
+    supportsSpacing: true,
+    supportsMargin: false,
+  },
+  {
+    id: 'diary',
+    label: 'Classic Dated Diary',
+    shortLabel: 'Diary',
+    defaultSpacingPx: 30,
+    defaultMarginPx: 72,
+    supportsSpacing: true,
+    supportsMargin: true,
+  },
+  {
+    id: 'mindfulness',
+    label: 'Mindfulness Check-In',
+    shortLabel: 'Mindful',
+    defaultSpacingPx: 28,
+    defaultMarginPx: 0,
+    supportsSpacing: true,
+    supportsMargin: false,
+  },
+  {
     id: 'habit',
     label: 'Habit Tracker',
     shortLabel: 'Habits',
@@ -413,6 +440,118 @@ export function getStudyLayout(
     headerY: cornell.headerY,
     cueX: Math.round(width * 0.36),
     summaryY: Math.max(cornell.headerY + 110, Math.round(height - Math.min(130, height * 0.14))),
+    lineStep: clampSpacingPx(spacingPx),
+  };
+}
+
+export function getJournalPlannerLayout(
+  width: number,
+  height: number,
+  spacingPx = 26
+): {
+  pad: number;
+  headerY: number;
+  highlightBottomY: number;
+  splitX: number;
+  prioritiesBottomY: number;
+  habitsBottomY: number;
+  lineStep: number;
+  scheduleHours: string[];
+} {
+  const pad = 28;
+  const headerY = Math.min(88, Math.max(56, Math.round(height * 0.08)));
+  const highlightBottomY = headerY + 46;
+  const splitX = Math.round(width * 0.52);
+  const bodyTop = highlightBottomY + 14;
+  const usableBodyH = Math.max(240, height - pad - bodyTop);
+  const prioritiesBottomY = Math.round(bodyTop + usableBodyH * 0.25);
+  const habitsBottomY = Math.round(prioritiesBottomY + usableBodyH * 0.3);
+  const lineStep = clampSpacingPx(spacingPx);
+  const scheduleHours = [
+    '06:00',
+    '07:00',
+    '08:00',
+    '09:00',
+    '10:00',
+    '11:00',
+    '12:00',
+    '13:00',
+    '14:00',
+    '15:00',
+    '16:00',
+    '17:00',
+    '18:00',
+    '19:00',
+    '20:00',
+    '21:00',
+  ];
+  return {
+    pad,
+    headerY,
+    highlightBottomY,
+    splitX,
+    prioritiesBottomY,
+    habitsBottomY,
+    lineStep,
+    scheduleHours,
+  };
+}
+
+export function getDiaryLayout(
+  width: number,
+  height: number,
+  spacingPx = 30
+): {
+  pad: number;
+  headerY: number;
+  metaBottomY: number;
+  footerTopY: number;
+  lineStep: number;
+} {
+  const pad = 34;
+  const headerY = Math.min(92, Math.max(60, Math.round(height * 0.086)));
+  const metaBottomY = headerY + 34;
+  const footerTopY = Math.max(metaBottomY + 180, height - pad - 68);
+  return {
+    pad,
+    headerY,
+    metaBottomY,
+    footerTopY,
+    lineStep: clampSpacingPx(spacingPx),
+  };
+}
+
+export function getMindfulnessLayout(
+  width: number,
+  height: number,
+  spacingPx = 28
+): {
+  pad: number;
+  headerY: number;
+  splitX: number;
+  cardsBottomY: number;
+  dumpTopY: number;
+  dumpBottomY: number;
+  reframeTopY: number;
+  lineStep: number;
+} {
+  const pad = 30;
+  const headerY = Math.min(90, Math.max(58, Math.round(height * 0.084)));
+  const splitX = Math.round(width * 0.5);
+  const usableH = Math.max(260, height - pad - headerY);
+  const cardsBottomY = Math.round(headerY + Math.max(120, usableH * 0.24));
+  const dumpTopY = cardsBottomY + 16;
+  const reframeH = Math.max(128, Math.round(usableH * 0.24));
+  const dumpBottomY = Math.max(dumpTopY + 140, height - pad - reframeH - 16);
+  const reframeTopY = dumpBottomY + 16;
+  return {
+    pad,
+    headerY,
+    splitX,
+    cardsBottomY,
+    dumpTopY,
+    dumpBottomY,
+    reframeTopY,
     lineStep: clampSpacingPx(spacingPx),
   };
 }

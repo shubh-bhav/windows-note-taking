@@ -112,7 +112,7 @@ export const NOTEBOOK_PRESETS: NotebookPreset[] = [
     id: 'preset-mindful-journal',
     title: 'Mindful Reflection Journal',
     description:
-      'Morning intentions, gratitude prompts, evening wins, mood check-ins, and freewrite pages.',
+      'Morning gratitude prompts, daily time-block spread, classic diary pages, and Stoic mindfulness check-ins.',
     category: 'journal',
     coverId: 'sage-cloth',
     defaultTheme: 'warm-paper',
@@ -121,17 +121,21 @@ export const NOTEBOOK_PRESETS: NotebookPreset[] = [
     orientation: 'portrait',
     pages: [
       {
-        label: 'Journal Entry — Morning & Evening',
+        label: 'Morning & Evening Gratitude',
         template: 'journal',
         bookmarked: true,
       },
       {
-        label: 'Journal Entry — Day 2',
-        template: 'journal',
+        label: 'Daily Time-Block & Habits',
+        template: 'journal-planner',
       },
       {
-        label: 'Mood & Wellness Tracker',
-        template: 'habit',
+        label: 'Classic Dated Diary',
+        template: 'diary',
+      },
+      {
+        label: 'Mindfulness & Brain Dump',
+        template: 'mindfulness',
       },
       {
         label: 'Freewrite & Letters',

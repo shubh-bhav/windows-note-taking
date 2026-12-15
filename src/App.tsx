@@ -20,6 +20,7 @@ import {
   InsertTemplatePagePopover,
   TemplatePickerAnchor,
 } from './components/InsertTemplatePagePopover';
+import { JournalVaultModal } from './components/JournalVaultModal';
 import { NotebookTabStrip } from './components/NotebookTabStrip';
 import { PageCanvas } from './components/PageCanvas';
 import { PageGridOverviewModal } from './components/PageGridOverviewModal';
@@ -40,6 +41,7 @@ import { useClipboardAndSelection } from './hooks/useClipboardAndSelection';
 import { useNotebookHistory } from './hooks/useNotebookHistory';
 import { useNotebookLibraryActions } from './hooks/useNotebookLibraryActions';
 import { usePenToolSettings } from './hooks/usePenToolSettings';
+import { usePrivateJournalVault } from './hooks/usePrivateJournalVault';
 import { useStickersAndSplit } from './hooks/useStickersAndSplit';
 import { useViewportWindowing } from './hooks/useViewportWindowing';
 import { isPageNearViewport } from './utils/scrollPageTracker';
@@ -100,14 +102,59 @@ import {
 import { normalizeOpenTabIds, openTabInList } from './utils/studioLogic';
 import { DEFAULT_STUDIO_THEME, normalizeStudioThemeId } from './utils/studioThemes';
 import { CustomSticker } from './utils/stickers';
+import {
+  formatLocalDateKey,
+  stripPrivateNotebooksFromPublicList,
+} from './utils/journalVault';
 import { createBlankNotebook, createWelcomeNotebook } from './utils/welcomeNotebook';
 
 const OPEN_TABS_STORAGE_KEY = 'lekhan-open-tabs-v1';
 
 export default function App() {
-  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [publicNotebooks, setPublicNotebooks] = useState<Notebook[]>([]);
+  const {
+    hasVaultSetup,
+    isVaultUnlocked,
+    vaultHint,
+    unlockedSession,
+    privateNotebooks,
+    vaultModalOpen,
+    vaultModalTab,
+    vaultBusy,
+    vaultError,
+    setVaultModalTab,
+    setVaultError,
+    openVaultModal,
+    closeVaultModal,
+    setupVault,
+    unlockVault,
+    lockVaultSession,
+    replacePrivateNotebooks,
+    savePrivateNotebook,
+    flushPendingVaultSave,
+    openOrCreateDailyEntry,
+    createJournalBook,
+    updateVaultDefaults,
+    changePassword,
+  } = usePrivateJournalVault();
+
+  const notebooks = useMemo(
+    () => (isVaultUnlocked ? [...privateNotebooks, ...publicNotebooks] : publicNotebooks),
+    [isVaultUnlocked, privateNotebooks, publicNotebooks]
+  );
   const notebooksRef = useRef<Notebook[]>(notebooks);
   notebooksRef.current = notebooks;
+
+  const setNotebooks = useCallback<React.Dispatch<React.SetStateAction<Notebook[]>>>(
+    (updater) => {
+      const prevAll = notebooksRef.current;
+      const nextAll = typeof updater === 'function' ? updater(prevAll) : updater;
+      setPublicNotebooks(stripPrivateNotebooksFromPublicList(nextAll));
+      replacePrivateNotebooks(nextAll.filter((n) => Boolean(n.isPrivateJournal)));
+    },
+    [replacePrivateNotebooks]
+  );
+
   const [folders, setFolders] = useState<NotebookFolder[]>([]);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [activeNotebookId, setActiveNotebookId] = useState<string>('');
@@ -117,6 +164,11 @@ export default function App() {
   const activeNotebooksList = useMemo(
     () => notebooks.filter((n) => !isNotebookTrashed(n)),
     [notebooks]
+  );
+
+  const publicActiveNotebooksList = useMemo(
+    () => publicNotebooks.filter((n) => !isNotebookTrashed(n)),
+    [publicNotebooks]
   );
 
   const activeNotebook = useMemo(
@@ -129,6 +181,14 @@ export default function App() {
   const activeNotebookRef = useRef<Notebook | undefined>(activeNotebook);
   activeNotebookRef.current = activeNotebook;
 
+  const publicResumeNotebook = useMemo(
+    () =>
+      publicActiveNotebooksList.find((n) => n.id === activeNotebookId) ??
+      publicActiveNotebooksList[0] ??
+      publicNotebooks[0],
+    [publicActiveNotebooksList, publicNotebooks, activeNotebookId]
+  );
+
   const openTabNotebooks = useMemo(
     () =>
       openTabIds
@@ -139,19 +199,22 @@ export default function App() {
 
   useEffect(() => {
     if (!isLoaded) return;
+    // Never leak private journal tab IDs into localStorage
+    const publicIdSet = new Set(publicNotebooks.map((n) => n.id));
+    const publicOnlyTabs = openTabIds.filter((id) => publicIdSet.has(id));
     try {
-      localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(openTabIds));
+      localStorage.setItem(OPEN_TABS_STORAGE_KEY, JSON.stringify(publicOnlyTabs));
     } catch {
       // ignore quota errors
     }
-  }, [isLoaded, openTabIds]);
+  }, [isLoaded, openTabIds, publicNotebooks]);
 
-  // Persist active notebook ID
+  // Persist active notebook ID (skip encrypted private journals)
   useEffect(() => {
-    if (activeNotebookId) {
+    if (activeNotebookId && !activeNotebook?.isPrivateJournal) {
       setMeta('activeNotebookId', activeNotebookId).catch(() => {});
     }
-  }, [activeNotebookId]);
+  }, [activeNotebookId, activeNotebook?.isPrivateJournal]);
 
   // Page-delta & notebook-level Undo / Redo history hook
   const {
@@ -284,6 +347,7 @@ export default function App() {
     activeNotebook,
     isLoaded,
     isUserDrawingRef,
+    onSavePrivateNotebook: savePrivateNotebook,
   });
 
   const thumbnailContextActiveRef = useRef<boolean>(true);
@@ -401,6 +465,7 @@ export default function App() {
     setStorageStatus,
     setImportNotice,
     setExportNotice,
+    onSavePrivateNotebook: savePrivateNotebook,
   });
 
   const {
@@ -532,7 +597,8 @@ export default function App() {
     Boolean(templatePickerAnchor) ||
     stickerTrayOpen ||
     globalSearchOpen ||
-    showShortcuts;
+    showShortcuts ||
+    vaultModalOpen;
 
   const scheduleFocusAutoHide = useCallback(() => {
     clearFocusIdleTimer();
@@ -585,7 +651,7 @@ export default function App() {
     let mounted = true;
     async function init() {
       try {
-        const rawAll = await listNotebooks();
+        const rawAll = stripPrivateNotebooksFromPublicList(await listNotebooks());
         const { kept, purgedIds } = purgeExpiredTrashNotebooks(rawAll);
         purgedIds.forEach((id) => {
           deleteNotebookById(id).catch(() => {});
@@ -640,7 +706,7 @@ export default function App() {
         );
 
         if (!mounted) return;
-        setNotebooks(all);
+        setPublicNotebooks(all);
         setFolders(normalizeFolders(savedFolders));
         setOpenTabIds(initialTabs);
         setActiveNotebookId(initialNb.id);
@@ -675,7 +741,7 @@ export default function App() {
       } catch {
         const fallback = createWelcomeNotebook();
         if (!mounted) return;
-        setNotebooks([fallback]);
+        setPublicNotebooks([fallback]);
         setOpenTabIds([fallback.id]);
         setActiveNotebookId(fallback.id);
         setActivePageId(fallback.pages[0]?.id ?? '');
@@ -1785,6 +1851,10 @@ export default function App() {
 
       if (!mod && !e.altKey) {
         if (e.key === 'Escape') {
+          if (vaultModalOpen) {
+            closeVaultModal();
+            return;
+          }
           if (globalSearchOpen) {
             setGlobalSearchOpen(false);
             return;
@@ -2431,6 +2501,141 @@ export default function App() {
     setPomodoroOpen(false);
     setDrawerOpen(true);
   }, []);
+
+  const handleOpenJournalVaultTrigger = useCallback(() => {
+    setThemePopoverOpen(false);
+    setPageStyleOpen(false);
+    setPomodoroOpen(false);
+    openVaultModal('today');
+  }, [openVaultModal]);
+
+  const navigateIntoPrivateJournalPage = useCallback(
+    (notebookId: string, pageId: string) => {
+      flushPendingSave();
+      setSelection(null);
+      setSelectedImageId(null);
+      setSelectedShapeId(null);
+      setSelectedTextId(null);
+      setSelectedStickyNoteId(null);
+      setEditingTextId(null);
+      setActiveRuler(null);
+      setZoomBox(null);
+      setDrawerOpen(false);
+      closeVaultModal();
+      setOpenTabIds((prev) => openTabInList(prev, notebookId));
+      setActiveNotebookId(notebookId);
+      setActivePageId(pageId);
+      scrollPageIntoView(pageId, 80);
+    },
+    [closeVaultModal, flushPendingSave, scrollPageIntoView]
+  );
+
+  const handleSetupVaultAndOpenToday = useCallback(
+    async (
+      password: string,
+      options: {
+        hint?: string;
+        defaultTemplate: 'journal' | 'journal-planner' | 'diary' | 'mindfulness';
+        defaultTheme: PageTheme;
+      }
+    ) => {
+      const session = await setupVault(password, {
+        ...options,
+        initialDateKey: formatLocalDateKey(),
+      });
+      const starter = session.payload.notebooks[0];
+      const starterPage = starter?.pages[0];
+      if (starter && starterPage) {
+        navigateIntoPrivateJournalPage(starter.id, starterPage.id);
+      }
+    },
+    [navigateIntoPrivateJournalPage, setupVault]
+  );
+
+  const handleUnlockVaultSubmit = useCallback(
+    async (password: string) => {
+      await unlockVault(password);
+    },
+    [unlockVault]
+  );
+
+  const handleOpenDailyJournalEntry = useCallback(
+    async (
+      dateKey: string,
+      templateOverride?: 'journal' | 'journal-planner' | 'diary' | 'mindfulness',
+      notebookId?: string
+    ) => {
+      const res = await openOrCreateDailyEntry(dateKey, {
+        templateOverride,
+        notebookId,
+      });
+      if (res) {
+        navigateIntoPrivateJournalPage(res.notebookId, res.pageId);
+      }
+    },
+    [navigateIntoPrivateJournalPage, openOrCreateDailyEntry]
+  );
+
+  const handleCreatePrivateJournalBook = useCallback(
+    async (
+      title: string,
+      template: 'journal' | 'journal-planner' | 'diary' | 'mindfulness',
+      theme: PageTheme
+    ) => {
+      const created = await createJournalBook(title, template, theme);
+      if (created) {
+        navigateIntoPrivateJournalPage(created.notebook.id, created.pageId);
+      }
+    },
+    [createJournalBook, navigateIntoPrivateJournalPage]
+  );
+
+  const handleLockJournalVaultFlow = useCallback(async () => {
+    flushPendingSave();
+    await flushPendingVaultSave();
+    const privateIds = new Set(
+      notebooksRef.current.filter((n) => n.isPrivateJournal).map((n) => n.id)
+    );
+    const fallbackPublic = publicActiveNotebooksList[0] ?? publicNotebooks[0];
+    clearHistory();
+    setSelection(null);
+    setSelectedImageId(null);
+    setSelectedShapeId(null);
+    setSelectedTextId(null);
+    setSelectedStickyNoteId(null);
+    setEditingTextId(null);
+    setActiveRuler(null);
+    setZoomBox(null);
+    setGridOverviewOpen(false);
+    setTemplatePickerAnchor(null);
+    setSplitScreenOpen(false);
+
+    if (fallbackPublic) {
+      setOpenTabIds((prev) => {
+        const filtered = prev.filter((id) => !privateIds.has(id));
+        return filtered.length > 0 ? filtered : [fallbackPublic.id];
+      });
+      if (activeNotebookRef.current?.isPrivateJournal || privateIds.has(activeNotebookId)) {
+        setActiveNotebookId(fallbackPublic.id);
+        setActivePageId(fallbackPublic.pages[0]?.id ?? '');
+      }
+    }
+
+    await lockVaultSession();
+    setClipboardNotice({
+      message: 'Private Journal Locked',
+      detail: 'All private entries are encrypted and hidden',
+    });
+  }, [
+    activeNotebookId,
+    clearHistory,
+    flushPendingSave,
+    flushPendingVaultSave,
+    lockVaultSession,
+    publicActiveNotebooksList,
+    publicNotebooks,
+    setSplitScreenOpen,
+  ]);
   const handleToggleUiDark = useCallback(() => {
     setUiDark((d) => {
       const next = !d;
@@ -2702,6 +2907,9 @@ export default function App() {
         onTogglePomodoroPopover={handleTogglePomodoroPopover}
         onClosePomodoroPopover={handleClosePomodoroPopover}
         onOpenBookshelf={handleOpenDrawer}
+        onOpenJournalVault={handleOpenJournalVaultTrigger}
+        isJournalVaultUnlocked={isVaultUnlocked}
+        onLockJournalVault={handleLockJournalVaultFlow}
         onOpenSearch={() => setGlobalSearchOpen(true)}
         uiDark={uiDark}
         onToggleUiDark={handleToggleUiDark}
@@ -2740,6 +2948,8 @@ export default function App() {
           onSelectTab={(id) => handleSwitchToNotebook(id)}
           onCloseTab={handleCloseTab}
           onOpenBookshelf={handleOpenDrawer}
+          isJournalVaultUnlocked={isVaultUnlocked}
+          onLockJournalVault={handleLockJournalVaultFlow}
         />
       )}
 
@@ -2980,9 +3190,9 @@ export default function App() {
       <BookshelfLibraryModal
         isOpen={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        notebooks={notebooks}
-        activeNotebookId={activeNotebook.id}
-        activeNotebook={activeNotebook}
+        notebooks={publicNotebooks}
+        activeNotebookId={publicResumeNotebook?.id ?? activeNotebook.id}
+        activeNotebook={publicResumeNotebook ?? activeNotebook}
         folders={folders}
         onSelectNotebook={(id) => handleSwitchToNotebook(id)}
         onSelectNotebookPage={(nbId, pId) => handleSwitchToNotebook(nbId, pId)}
@@ -3013,6 +3223,8 @@ export default function App() {
         onSetUiDark={handleSetUiDark}
         studioTheme={studioTheme}
         onChangeStudioTheme={handleChangeStudioTheme}
+        onOpenJournalVault={handleOpenJournalVaultTrigger}
+        isJournalVaultUnlocked={isVaultUnlocked}
       />
 
       <input
@@ -3245,6 +3457,28 @@ export default function App() {
       />
 
       <ShortcutsModal isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
+
+      <JournalVaultModal
+        isOpen={vaultModalOpen}
+        hasVaultSetup={hasVaultSetup}
+        isVaultUnlocked={isVaultUnlocked}
+        vaultHint={vaultHint}
+        unlockedSession={unlockedSession}
+        activeTab={vaultModalTab}
+        busy={vaultBusy}
+        error={vaultError}
+        onChangeTab={setVaultModalTab}
+        onClearError={() => setVaultError(null)}
+        onClose={closeVaultModal}
+        onSetupVault={handleSetupVaultAndOpenToday}
+        onUnlockVault={handleUnlockVaultSubmit}
+        onLockVault={handleLockJournalVaultFlow}
+        onOpenDailyEntry={handleOpenDailyJournalEntry}
+        onCreateJournalBook={handleCreatePrivateJournalBook}
+        onOpenSpecificNotebookPage={navigateIntoPrivateJournalPage}
+        onUpdateDefaults={updateVaultDefaults}
+        onChangePassword={changePassword}
+      />
 
       <OfflineIndicator />
     </div>

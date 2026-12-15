@@ -331,17 +331,21 @@ export async function getStorageLocationStatus(): Promise<StorageLocationStatus>
 }
 
 export async function listNotebooks(): Promise<Notebook[]> {
+  let all: Notebook[];
   if (await isElectronFolderActive()) {
-    return window.vellumDesktop!.listNotebooks();
+    all = await window.vellumDesktop!.listNotebooks();
+  } else {
+    const browserFolder = await resolveGrantedBrowserFolder();
+    all = browserFolder ? await fsListNotebooks(browserFolder) : await idbListNotebooks();
   }
-  const browserFolder = await resolveGrantedBrowserFolder();
-  if (browserFolder) {
-    return fsListNotebooks(browserFolder);
-  }
-  return idbListNotebooks();
+  return all.filter((nb) => !nb.isPrivateJournal);
 }
 
 export async function saveNotebook(notebook: Notebook): Promise<void> {
+  if (notebook.isPrivateJournal) {
+    // Private journal notebooks must only be persisted inside the encrypted vault
+    return;
+  }
   if (await isElectronFolderActive()) {
     await window.vellumDesktop!.saveNotebook(notebook);
     return;
@@ -473,9 +477,11 @@ async function collectReferencedPdfAssets(notebooks: Notebook[]): Promise<PdfAss
 function mergeNotebooks(existingInTarget: Notebook[], incoming: Notebook[]): Notebook[] {
   const map = new Map<string, Notebook>();
   for (const nb of existingInTarget) {
+    if (nb.isPrivateJournal) continue;
     map.set(nb.id, nb);
   }
   for (const nb of incoming) {
+    if (nb.isPrivateJournal) continue;
     const prev = map.get(nb.id);
     if (!prev || nb.updatedAt >= prev.updatedAt) {
       map.set(nb.id, nb);
@@ -492,7 +498,9 @@ export async function chooseStorageFolderAndSync(
   status: StorageLocationStatus;
   notebooks: Notebook[];
 }> {
-  const assetsToMigrate = await collectReferencedPdfAssets(currentNotebooks);
+  const publicCurrent = currentNotebooks.filter((nb) => !nb.isPrivateJournal);
+  const assetsToMigrate = await collectReferencedPdfAssets(publicCurrent);
+  const existingEncryptedVault = await getMeta<unknown>('privateJournalVaultV1');
 
   if (typeof window !== 'undefined' && window.vellumDesktop) {
     const result = await window.vellumDesktop.chooseStorageFolder();
@@ -500,12 +508,12 @@ export async function chooseStorageFolderAndSync(
       return {
         canceled: true,
         status: await getStorageLocationStatus(),
-        notebooks: currentNotebooks,
+        notebooks: publicCurrent,
       };
     }
     cachedElectronFolderActive = Boolean(result.folderPath);
     const existingTarget = await listNotebooks();
-    const merged = mergeNotebooks(existingTarget, currentNotebooks);
+    const merged = mergeNotebooks(existingTarget, publicCurrent);
     for (const asset of assetsToMigrate) {
       await savePdfAsset(asset);
     }
@@ -513,6 +521,12 @@ export async function chooseStorageFolderAndSync(
       await saveNotebook(nb);
     }
     await setMeta('welcomeSeeded', true);
+    if (existingEncryptedVault) {
+      const targetVault = await getMeta<unknown>('privateJournalVaultV1');
+      if (!targetVault) {
+        await setMeta('privateJournalVaultV1', existingEncryptedVault);
+      }
+    }
     if (activeNotebookId) await setMeta('activeNotebookId', activeNotebookId);
 
     return {
@@ -595,7 +609,9 @@ export async function resetStorageFolderAndSync(
   currentNotebooks: Notebook[],
   activeNotebookId: string
 ): Promise<{ status: StorageLocationStatus; notebooks: Notebook[] }> {
-  const assetsToKeep = await collectReferencedPdfAssets(currentNotebooks);
+  const publicCurrent = currentNotebooks.filter((nb) => !nb.isPrivateJournal);
+  const assetsToKeep = await collectReferencedPdfAssets(publicCurrent);
+  const existingEncryptedVault = await getMeta<unknown>('privateJournalVaultV1');
 
   if (typeof window !== 'undefined' && window.vellumDesktop) {
     await window.vellumDesktop.resetStorageFolder();
@@ -606,7 +622,7 @@ export async function resetStorageFolderAndSync(
   }
 
   const existingDefault = await idbListNotebooks();
-  const merged = mergeNotebooks(existingDefault, currentNotebooks);
+  const merged = mergeNotebooks(existingDefault, publicCurrent);
   for (const asset of assetsToKeep) {
     await idbSavePdfAsset(asset);
   }
@@ -614,6 +630,12 @@ export async function resetStorageFolderAndSync(
     await idbSaveNotebook(nb);
   }
   await idbSetMeta('welcomeSeeded', true);
+  if (existingEncryptedVault) {
+    const defaultVault = await idbGetMeta<unknown>('privateJournalVaultV1');
+    if (!defaultVault) {
+      await idbSetMeta('privateJournalVaultV1', existingEncryptedVault);
+    }
+  }
   if (activeNotebookId) await idbSetMeta('activeNotebookId', activeNotebookId);
 
   return {

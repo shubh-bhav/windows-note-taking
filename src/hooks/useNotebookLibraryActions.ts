@@ -56,6 +56,7 @@ interface UseNotebookLibraryActionsOptions {
   setStorageStatus: React.Dispatch<React.SetStateAction<StorageLocationStatus>>;
   setImportNotice: React.Dispatch<React.SetStateAction<string | null>>;
   setExportNotice: React.Dispatch<React.SetStateAction<string | null>>;
+  onSavePrivateNotebook?: (notebook: Notebook) => Promise<void> | void;
 }
 
 export function useNotebookLibraryActions({
@@ -84,10 +85,24 @@ export function useNotebookLibraryActions({
   setStorageStatus,
   setImportNotice,
   setExportNotice,
+  onSavePrivateNotebook,
 }: UseNotebookLibraryActionsOptions) {
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [isImportingPdf, setIsImportingPdf] = useState<boolean>(false);
   const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
+
+  const persistTargetNotebook = useCallback(
+    (notebook: Notebook) => {
+      if (notebook.isPrivateJournal) {
+        if (onSavePrivateNotebook) {
+          Promise.resolve(onSavePrivateNotebook(notebook)).catch(() => {});
+        }
+        return;
+      }
+      saveNotebook(notebook).catch(() => {});
+    },
+    [onSavePrivateNotebook]
+  );
 
   const handleSwitchToNotebook = useCallback(
     (id: string, targetPageId?: string) => {
@@ -231,10 +246,10 @@ export function useNotebookLibraryActions({
         })
       );
       if (updatedTarget) {
-        saveNotebook(updatedTarget).catch(() => {});
+        persistTargetNotebook(updatedTarget);
       }
     },
-    [setNotebooks]
+    [persistTargetNotebook, setNotebooks]
   );
 
   const handleToggleStarNotebook = useCallback(
@@ -248,10 +263,10 @@ export function useNotebookLibraryActions({
         })
       );
       if (updatedTarget) {
-        saveNotebook(updatedTarget).catch(() => {});
+        persistTargetNotebook(updatedTarget);
       }
     },
-    [setNotebooks]
+    [persistTargetNotebook, setNotebooks]
   );
 
   const handleUpdateNotebookMeta = useCallback(
@@ -270,10 +285,10 @@ export function useNotebookLibraryActions({
         })
       );
       if (updatedTarget) {
-        saveNotebook(updatedTarget).catch(() => {});
+        persistTargetNotebook(updatedTarget);
       }
     },
-    [setNotebooks]
+    [persistTargetNotebook, setNotebooks]
   );
 
   const handleCreateFolder = useCallback(
@@ -586,6 +601,10 @@ export function useNotebookLibraryActions({
         ? notebooks.find((n) => n.id === notebookId)
         : notebooksRef.current.find((n) => n.id === activeNotebookId);
       if (!nb) return;
+      if (nb.isPrivateJournal) {
+        setImportNotice('Plaintext .note backup is disabled for encrypted Private Journals.');
+        return;
+      }
       flushPendingSave();
       setImportNotice(null);
       try {
