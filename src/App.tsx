@@ -2512,6 +2512,9 @@ export default function App() {
   const navigateIntoPrivateJournalPage = useCallback(
     (notebookId: string, pageId: string) => {
       flushPendingSave();
+      if (unlockedSession?.payload.defaultNotebookId !== notebookId) {
+        void updateVaultDefaults({ defaultNotebookId: notebookId });
+      }
       setSelection(null);
       setSelectedImageId(null);
       setSelectedShapeId(null);
@@ -2527,7 +2530,13 @@ export default function App() {
       setActivePageId(pageId);
       scrollPageIntoView(pageId, 80);
     },
-    [closeVaultModal, flushPendingSave, scrollPageIntoView]
+    [
+      closeVaultModal,
+      flushPendingSave,
+      scrollPageIntoView,
+      unlockedSession?.payload.defaultNotebookId,
+      updateVaultDefaults,
+    ]
   );
 
   const handleSetupVaultAndOpenToday = useCallback(

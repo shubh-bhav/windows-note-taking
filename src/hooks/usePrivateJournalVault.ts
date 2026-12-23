@@ -233,7 +233,7 @@ export function usePrivateJournalVault() {
       const curr = unlockedSessionRef.current;
       if (!curr) return null;
       const res = findOrCreateDailyJournalEntry(curr.payload, dateKey, options);
-      if (res.created) {
+      if (res.created || res.payload !== curr.payload) {
         await persistVaultPayload(res.payload);
       }
       return {
@@ -263,6 +263,7 @@ export function usePrivateJournalVault() {
       );
       await persistVaultPayload({
         ...curr.payload,
+        defaultNotebookId: newBook.id,
         notebooks: [newBook, ...curr.payload.notebooks],
       });
       return { notebook: newBook, pageId: newBook.pages[0].id };
@@ -275,14 +276,20 @@ export function usePrivateJournalVault() {
       defaultTemplate?: JournalTemplateId;
       defaultTheme?: PageTheme;
       defaultCustomBgColor?: string;
+      defaultNotebookId?: string;
     }) => {
       const curr = unlockedSessionRef.current;
       if (!curr) return;
       const nextTheme = patch.defaultTheme ?? curr.payload.defaultTheme;
+      const nextDefaultNotebookId =
+        patch.defaultNotebookId !== undefined
+          ? patch.defaultNotebookId
+          : curr.payload.defaultNotebookId;
       await persistVaultPayload({
         ...curr.payload,
         defaultTemplate: patch.defaultTemplate ?? curr.payload.defaultTemplate,
         defaultTheme: nextTheme,
+        ...(nextDefaultNotebookId ? { defaultNotebookId: nextDefaultNotebookId } : {}),
         ...(nextTheme === 'custom'
           ? {
               defaultCustomBgColor:

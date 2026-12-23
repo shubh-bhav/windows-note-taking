@@ -10,6 +10,8 @@ import {
   decryptVaultPayload,
   deriveVaultAesKey,
   encryptVaultPayload,
+  findAllDailyJournalEntries,
+  findDailyJournalEntry,
   findOrCreateDailyJournalEntry,
   formatDisplayDateLabel,
   formatLocalDateKey,
@@ -130,3 +132,69 @@ test('validates passwords and strips private journals from public notebook lists
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].title, 'Public Study');
 });
+
+test('supports separate same-date entries per journal book and persists defaultNotebookId in encrypted payload', async () => {
+  const decemberDiary = createPrivateJournalNotebook(
+    'December Diary',
+    'diary',
+    'warm-paper',
+    undefined,
+    '2026-12-23'
+  );
+  const habitTracker = createPrivateJournalNotebook(
+    'Habit Tracker',
+    'journal-planner',
+    'pure-white',
+    undefined,
+    '2026-12-22'
+  );
+
+  const payload: PrivateVaultPayload = {
+    version: 1,
+    defaultTemplate: 'diary',
+    defaultTheme: 'warm-paper',
+    defaultNotebookId: decemberDiary.id,
+    notebooks: [decemberDiary, habitTracker],
+  };
+
+  // Strict per-book lookup: Habit Tracker does not yet have Dec 23
+  assert.ok(findDailyJournalEntry(payload.notebooks, '2026-12-23', decemberDiary.id));
+  assert.equal(findDailyJournalEntry(payload.notebooks, '2026-12-23', habitTracker.id), null);
+
+  // Creating Dec 23 inside Habit Tracker keeps December Diary's Dec 23 untouched,
+  // uses Habit Tracker's own defaultTemplate, and updates defaultNotebookId.
+  const created = findOrCreateDailyJournalEntry(payload, '2026-12-23', {
+    notebookId: habitTracker.id,
+  });
+  assert.equal(created.created, true);
+  assert.equal(created.notebookId, habitTracker.id);
+  assert.equal(created.payload.defaultNotebookId, habitTracker.id);
+
+  const updatedHabit = created.payload.notebooks.find((n) => n.id === habitTracker.id)!;
+  const updatedDiary = created.payload.notebooks.find((n) => n.id === decemberDiary.id)!;
+  const habitDec23 = updatedHabit.pages.find((p) => p.entryDate === '2026-12-23')!;
+  const diaryDec23 = updatedDiary.pages.find((p) => p.entryDate === '2026-12-23')!;
+
+  assert.equal(habitDec23.template, 'journal-planner');
+  assert.equal(diaryDec23.template, 'diary');
+  assert.notEqual(habitDec23.id, diaryDec23.id);
+
+  // Both entries appear together in unified calendar lookup and month grid
+  const allDec23 = findAllDailyJournalEntries(created.payload.notebooks, '2026-12-23');
+  assert.equal(allDec23.length, 2);
+
+  const grid = buildCalendarMonthGrid(2026, 11, created.payload.notebooks, '2026-12-23');
+  const dec23Cell = grid.find((c) => c.dateKey === '2026-12-23');
+  assert.ok(dec23Cell);
+  assert.equal(dec23Cell.entries.length, 2);
+  assert.equal(countTotalJournalEntries(created.payload.notebooks), 3);
+
+  // defaultNotebookId survives encrypt/decrypt round-trip
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)));
+  const saltB64 = Buffer.from(salt).toString('base64');
+  const key = await deriveVaultAesKey('multi-book-pass', salt, 10_000);
+  const record = await encryptVaultPayload(key, created.payload, saltB64, 10_000);
+  const decrypted = await decryptVaultPayload(key, record);
+  assert.equal(decrypted.defaultNotebookId, habitTracker.id);
+});
+

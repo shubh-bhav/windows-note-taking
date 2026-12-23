@@ -77,6 +77,7 @@ export interface PrivateVaultPayload {
   defaultTemplate: JournalTemplateId;
   defaultTheme: PageTheme;
   defaultCustomBgColor?: string;
+  defaultNotebookId?: string;
   notebooks: Notebook[];
 }
 
@@ -213,6 +214,11 @@ function normalizeVaultPayload(raw: PrivateVaultPayload): PrivateVaultPayload {
         isPrivateJournal: true as const,
       }))
     : [];
+  const defaultNotebookId =
+    typeof raw.defaultNotebookId === 'string' &&
+    notebooks.some((nb) => !nb.trashedAt && nb.id === raw.defaultNotebookId)
+      ? raw.defaultNotebookId
+      : undefined;
   return {
     version: 1,
     defaultTemplate,
@@ -220,6 +226,7 @@ function normalizeVaultPayload(raw: PrivateVaultPayload): PrivateVaultPayload {
     ...(defaultTheme === 'custom' && raw.defaultCustomBgColor
       ? { defaultCustomBgColor: raw.defaultCustomBgColor }
       : {}),
+    ...(defaultNotebookId ? { defaultNotebookId } : {}),
     notebooks,
   };
 }
@@ -370,10 +377,32 @@ export function createPrivateJournalNotebook(
   };
 }
 
-export function findDailyJournalEntry(
+export function findAllDailyJournalEntries(
   notebooks: Notebook[],
   dateKey: string
+): Array<{ notebook: Notebook; page: NotePage }> {
+  const matches: Array<{ notebook: Notebook; page: NotePage }> = [];
+  for (const nb of notebooks) {
+    if (nb.trashedAt) continue;
+    const match = nb.pages.find((p) => p.entryDate === dateKey);
+    if (match) {
+      matches.push({ notebook: nb, page: match });
+    }
+  }
+  return matches;
+}
+
+export function findDailyJournalEntry(
+  notebooks: Notebook[],
+  dateKey: string,
+  notebookId?: string
 ): { notebook: Notebook; page: NotePage } | null {
+  if (notebookId) {
+    const targetNb = notebooks.find((nb) => !nb.trashedAt && nb.id === notebookId);
+    if (!targetNb) return null;
+    const match = targetNb.pages.find((p) => p.entryDate === dateKey);
+    return match ? { notebook: targetNb, page: match } : null;
+  }
   for (const nb of notebooks) {
     if (nb.trashedAt) continue;
     const match = nb.pages.find((p) => p.entryDate === dateKey);
@@ -382,6 +411,23 @@ export function findDailyJournalEntry(
     }
   }
   return null;
+}
+
+export function resolvePreferredJournalNotebook(
+  payload: PrivateVaultPayload,
+  notebookIdOverride?: string
+): Notebook | undefined {
+  const activeNotebooks = payload.notebooks.filter((nb) => !nb.trashedAt);
+  if (activeNotebooks.length === 0) return undefined;
+  if (notebookIdOverride) {
+    const byOverride = activeNotebooks.find((nb) => nb.id === notebookIdOverride);
+    if (byOverride) return byOverride;
+  }
+  if (payload.defaultNotebookId) {
+    const byDefault = activeNotebooks.find((nb) => nb.id === payload.defaultNotebookId);
+    if (byDefault) return byDefault;
+  }
+  return activeNotebooks[0];
 }
 
 export function findOrCreateDailyJournalEntry(
@@ -399,34 +445,44 @@ export function findOrCreateDailyJournalEntry(
   pageId: string;
   created: boolean;
 } {
-  const existing = findDailyJournalEntry(payload.notebooks, dateKey);
+  const targetNb = resolvePreferredJournalNotebook(payload, options?.notebookId);
+  const existing = targetNb
+    ? findDailyJournalEntry(payload.notebooks, dateKey, targetNb.id)
+    : findDailyJournalEntry(payload.notebooks, dateKey);
+
   if (existing) {
+    const nextPayload =
+      payload.defaultNotebookId !== existing.notebook.id
+        ? { ...payload, defaultNotebookId: existing.notebook.id }
+        : payload;
     return {
-      payload,
+      payload: nextPayload,
       notebookId: existing.notebook.id,
       pageId: existing.page.id,
       created: false,
     };
   }
 
-  const template = options?.templateOverride ?? payload.defaultTemplate ?? 'journal';
-  const theme = options?.themeOverride ?? payload.defaultTheme ?? 'warm-paper';
+  const targetBookTemplate =
+    targetNb && isJournalTemplateId(targetNb.defaultTemplate)
+      ? targetNb.defaultTemplate
+      : undefined;
+  const template =
+    options?.templateOverride ?? targetBookTemplate ?? payload.defaultTemplate ?? 'journal';
+  const theme = options?.themeOverride ?? targetNb?.defaultTheme ?? payload.defaultTheme ?? 'warm-paper';
   const customBg =
     theme === 'custom'
-      ? options?.customBgColorOverride ?? payload.defaultCustomBgColor
+      ? options?.customBgColorOverride ??
+        targetNb?.defaultCustomBgColor ??
+        payload.defaultCustomBgColor
       : undefined;
-
-  const activeNotebooks = payload.notebooks.filter((nb) => !nb.trashedAt);
-  const targetNb =
-    (options?.notebookId
-      ? activeNotebooks.find((nb) => nb.id === options.notebookId)
-      : undefined) ?? activeNotebooks[0];
 
   if (!targetNb) {
     const newNb = createPrivateJournalNotebook('Daily Journal', template, theme, customBg, dateKey);
     return {
       payload: {
         ...payload,
+        defaultNotebookId: newNb.id,
         notebooks: [newNb, ...payload.notebooks],
       },
       notebookId: newNb.id,
@@ -462,6 +518,7 @@ export function findOrCreateDailyJournalEntry(
   return {
     payload: {
       ...payload,
+      defaultNotebookId: targetNb.id,
       notebooks: nextNotebooks,
     },
     notebookId: targetNb.id,
