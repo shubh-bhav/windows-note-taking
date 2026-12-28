@@ -10,6 +10,7 @@ import {
   findOrCreateDailyJournalEntry,
   formatLocalDateKey,
   loadEncryptedVaultRecord,
+  lockNativeVaultKey,
   saveJournalVault,
   setupJournalVault,
   unlockJournalVault,
@@ -56,11 +57,45 @@ export function usePrivateJournalVault() {
   const vaultHint = unlockedSession?.record.hint ?? vaultRecord?.hint;
   const privateNotebooks = unlockedSession?.payload.notebooks ?? [];
 
-  const openVaultModal = useCallback((tab: VaultModalTab = 'today') => {
-    setVaultError(null);
-    setVaultModalTab(tab);
-    setVaultModalOpen(true);
-  }, []);
+  const refreshVaultRecord = useCallback(
+    async (options?: { lockExistingSession?: boolean }) => {
+      if (options?.lockExistingSession) {
+        try {
+          await saveChainRef.current;
+        } catch {
+          // handled per-save
+        }
+        unlockedSessionRef.current = null;
+        setUnlockedSession(null);
+        lockNativeVaultKey();
+      }
+      try {
+        const rec = await loadEncryptedVaultRecord();
+        if (options?.lockExistingSession || !unlockedSessionRef.current) {
+          vaultRecordRef.current = rec;
+          setVaultRecord(rec);
+        }
+        setVaultChecked(true);
+        return rec;
+      } catch {
+        setVaultChecked(true);
+        return vaultRecordRef.current;
+      }
+    },
+    []
+  );
+
+  const openVaultModal = useCallback(
+    (tab: VaultModalTab = 'today') => {
+      setVaultError(null);
+      setVaultModalTab(tab);
+      setVaultModalOpen(true);
+      if (!unlockedSessionRef.current) {
+        void refreshVaultRecord();
+      }
+    },
+    [refreshVaultRecord]
+  );
 
   const closeVaultModal = useCallback(() => {
     setVaultError(null);
@@ -76,7 +111,7 @@ export function usePrivateJournalVault() {
   }, []);
 
   const queueEncryptedSave = useCallback(
-    (key: CryptoKey, nextPayload: PrivateVaultPayload) => {
+    (key: CryptoKey | null, nextPayload: PrivateVaultPayload) => {
       const task = saveChainRef.current.then(async () => {
         const baseRecord = unlockedSessionRef.current?.record ?? vaultRecordRef.current;
         if (!baseRecord) return;
@@ -215,6 +250,7 @@ export function usePrivateJournalVault() {
     await flushPendingVaultSave();
     unlockedSessionRef.current = null;
     setUnlockedSession(null);
+    lockNativeVaultKey();
     setVaultModalOpen(false);
     setVaultModalTab('today');
     setVaultError(null);
@@ -366,6 +402,7 @@ export function usePrivateJournalVault() {
     replacePrivateNotebooks,
     savePrivateNotebook,
     flushPendingVaultSave,
+    refreshVaultRecord,
     openOrCreateDailyEntry,
     createJournalBook,
     updateVaultDefaults,

@@ -124,6 +124,14 @@ export function createTauriDesktopBridge(invoke: TauriInvokeFn): VellumDesktopBr
         data: new Uint8Array(base64ToArrayBuffer(res.dataBase64)),
       };
     },
+    vault: {
+      setup: (payload) => invoke('vault_setup', { payload }),
+      unlock: (payload) => invoke<string>('vault_unlock', { payload }),
+      encryptSession: (payload) => invoke('vault_encrypt_session', { payload }),
+      changePassword: (payload) =>
+        invoke<{ payloadJson: string; record: unknown }>('vault_change_password', { payload }),
+      lock: () => invoke<void>('vault_lock'),
+    },
   };
 }
 

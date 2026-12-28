@@ -132,6 +132,7 @@ export default function App() {
     replacePrivateNotebooks,
     savePrivateNotebook,
     flushPendingVaultSave,
+    refreshVaultRecord,
     openOrCreateDailyEntry,
     createJournalBook,
     updateVaultDefaults,
@@ -466,6 +467,9 @@ export default function App() {
     setImportNotice,
     setExportNotice,
     onSavePrivateNotebook: savePrivateNotebook,
+    onStorageLocationChanged: async () => {
+      await refreshVaultRecord({ lockExistingSession: true });
+    },
   });
 
   const {

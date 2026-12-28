@@ -1,4 +1,5 @@
 mod storage;
+mod vault;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +15,10 @@ use storage::{
 use tauri::{AppHandle, Manager, RunEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use vault::{
+    decrypt_vault_payload, derive_vault_key, encrypt_vault_payload, generate_salt,
+    EncryptedVaultRecord, VaultKeyStore, VAULT_DEFAULT_ITERATIONS,
+};
 
 struct ActiveStorage {
     custom_folder_path: Option<PathBuf>,
@@ -25,6 +30,7 @@ struct AppState {
     documents_dir: PathBuf,
     default_data_dir: PathBuf,
     active: RwLock<ActiveStorage>,
+    vault_keys: VaultKeyStore,
 }
 
 impl AppState {
@@ -43,6 +49,7 @@ impl AppState {
                 custom_folder_path,
                 folder_store,
             }),
+            vault_keys: VaultKeyStore::new(),
         }
     }
 
@@ -461,6 +468,157 @@ async fn open_document_file(
     .map_err(|e| format!("Read document task failed: {e}"))?
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultSetupPayload {
+    password: String,
+    payload_json: String,
+    iterations: Option<u32>,
+    hint: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultUnlockPayload {
+    password: String,
+    record: EncryptedVaultRecord,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultEncryptSessionPayload {
+    payload_json: String,
+    salt_b64: String,
+    iterations: u32,
+    hint: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultChangePasswordPayload {
+    current_record: EncryptedVaultRecord,
+    current_password: String,
+    new_password: String,
+    next_hint: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VaultChangePasswordResponse {
+    payload_json: String,
+    record: EncryptedVaultRecord,
+}
+
+#[tauri::command]
+async fn vault_setup(
+    state: tauri::State<'_, AppState>,
+    payload: VaultSetupPayload,
+) -> Result<EncryptedVaultRecord, String> {
+    let iterations = payload.iterations.unwrap_or(VAULT_DEFAULT_ITERATIONS).max(1_000);
+    let (key, record) = tauri::async_runtime::spawn_blocking(move || {
+        let salt = generate_salt();
+        let salt_b64 = encode_base64_payload(&salt);
+        let key = derive_vault_key(&payload.password, &salt, iterations);
+        let record = encrypt_vault_payload(
+            &key,
+            &payload.payload_json,
+            &salt_b64,
+            iterations,
+            payload.hint.as_deref(),
+        )?;
+        Ok::<_, String>((key, record))
+    })
+    .await
+    .map_err(|e| format!("Vault setup task failed: {e}"))??;
+
+    state.vault_keys.set_key(key);
+    Ok(record)
+}
+
+#[tauri::command]
+async fn vault_unlock(
+    state: tauri::State<'_, AppState>,
+    payload: VaultUnlockPayload,
+) -> Result<String, String> {
+    let (key, plaintext) = tauri::async_runtime::spawn_blocking(move || {
+        let salt = decode_base64_payload(&payload.record.salt_b64)?;
+        let key = derive_vault_key(&payload.password, &salt, payload.record.iterations);
+        let plaintext = decrypt_vault_payload(&key, &payload.record)?;
+        Ok::<_, String>((key, plaintext))
+    })
+    .await
+    .map_err(|e| format!("Vault unlock task failed: {e}"))??;
+
+    state.vault_keys.set_key(key);
+    Ok(plaintext)
+}
+
+#[tauri::command]
+async fn vault_encrypt_session(
+    state: tauri::State<'_, AppState>,
+    payload: VaultEncryptSessionPayload,
+) -> Result<EncryptedVaultRecord, String> {
+    let key = state
+        .vault_keys
+        .get_key()
+        .ok_or_else(|| "Private Journal Vault is locked.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        encrypt_vault_payload(
+            &key,
+            &payload.payload_json,
+            &payload.salt_b64,
+            payload.iterations,
+            payload.hint.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Vault encrypt task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn vault_change_password(
+    state: tauri::State<'_, AppState>,
+    payload: VaultChangePasswordPayload,
+) -> Result<VaultChangePasswordResponse, String> {
+    let (new_key, plaintext, next_record) = tauri::async_runtime::spawn_blocking(move || {
+        let old_salt = decode_base64_payload(&payload.current_record.salt_b64)?;
+        let old_key = derive_vault_key(
+            &payload.current_password,
+            &old_salt,
+            payload.current_record.iterations,
+        );
+        let plaintext = decrypt_vault_payload(&old_key, &payload.current_record)?;
+        let new_salt = generate_salt();
+        let new_salt_b64 = encode_base64_payload(&new_salt);
+        let new_key = derive_vault_key(&payload.new_password, &new_salt, VAULT_DEFAULT_ITERATIONS);
+        let effective_hint = payload
+            .next_hint
+            .as_deref()
+            .or(payload.current_record.hint.as_deref());
+        let next_record = encrypt_vault_payload(
+            &new_key,
+            &plaintext,
+            &new_salt_b64,
+            VAULT_DEFAULT_ITERATIONS,
+            effective_hint,
+        )?;
+        Ok::<_, String>((new_key, plaintext, next_record))
+    })
+    .await
+    .map_err(|e| format!("Vault password change task failed: {e}"))??;
+
+    state.vault_keys.set_key(new_key);
+    Ok(VaultChangePasswordResponse {
+        payload_json: plaintext,
+        record: next_record,
+    })
+}
+
+#[tauri::command]
+fn vault_lock(state: tauri::State<'_, AppState>) {
+    state.vault_keys.clear();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -497,6 +655,11 @@ pub fn run() {
             set_meta,
             save_export_file,
             open_document_file,
+            vault_setup,
+            vault_unlock,
+            vault_encrypt_session,
+            vault_change_password,
+            vault_lock,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lekhan_rust");
@@ -505,6 +668,7 @@ pub fn run() {
         if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.flush_active_store();
+                state.vault_keys.clear();
             }
         }
     });

@@ -57,6 +57,7 @@ interface UseNotebookLibraryActionsOptions {
   setImportNotice: React.Dispatch<React.SetStateAction<string | null>>;
   setExportNotice: React.Dispatch<React.SetStateAction<string | null>>;
   onSavePrivateNotebook?: (notebook: Notebook) => Promise<void> | void;
+  onStorageLocationChanged?: () => Promise<void> | void;
 }
 
 export function useNotebookLibraryActions({
@@ -86,6 +87,7 @@ export function useNotebookLibraryActions({
   setImportNotice,
   setExportNotice,
   onSavePrivateNotebook,
+  onStorageLocationChanged,
 }: UseNotebookLibraryActionsOptions) {
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [isImportingPdf, setIsImportingPdf] = useState<boolean>(false);
@@ -492,6 +494,9 @@ export function useNotebookLibraryActions({
     flushPendingSave();
     const res = await chooseStorageFolderAndSync(notebooksRef.current, activeNotebookId);
     setStorageStatus(res.status);
+    if (!res.canceled && onStorageLocationChanged) {
+      await onStorageLocationChanged();
+    }
     if (!res.canceled && res.notebooks.length > 0) {
       setNotebooks(res.notebooks);
       const keep =
@@ -503,6 +508,7 @@ export function useNotebookLibraryActions({
     activeNotebookId,
     flushPendingSave,
     notebooksRef,
+    onStorageLocationChanged,
     setActiveNotebookId,
     setActivePageId,
     setNotebooks,
@@ -516,6 +522,9 @@ export function useNotebookLibraryActions({
       activeNotebookId
     );
     setStorageStatus(res.status);
+    if (onStorageLocationChanged) {
+      await onStorageLocationChanged();
+    }
     if (res.notebooks.length > 0) {
       setNotebooks(res.notebooks);
       const keep =
@@ -527,6 +536,7 @@ export function useNotebookLibraryActions({
     activeNotebookId,
     flushPendingSave,
     notebooksRef,
+    onStorageLocationChanged,
     setActiveNotebookId,
     setActivePageId,
     setNotebooks,
@@ -537,6 +547,9 @@ export function useNotebookLibraryActions({
     flushPendingSave();
     const res = await resetStorageFolderAndSync(notebooksRef.current, activeNotebookId);
     setStorageStatus(res.status);
+    if (onStorageLocationChanged) {
+      await onStorageLocationChanged();
+    }
     if (res.notebooks.length > 0) {
       setNotebooks(res.notebooks);
       const keep =
@@ -548,6 +561,7 @@ export function useNotebookLibraryActions({
     activeNotebookId,
     flushPendingSave,
     notebooksRef,
+    onStorageLocationChanged,
     setActiveNotebookId,
     setActivePageId,
     setNotebooks,

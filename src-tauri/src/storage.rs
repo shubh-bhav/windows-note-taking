@@ -89,11 +89,20 @@ fn is_retryable_rename_error(err: &io::Error) -> bool {
     matches!(err.raw_os_error(), Some(5 | 32 | 33))
 }
 
-fn unix_millis_now() -> u64 {
+pub(crate) fn unix_millis_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 pub fn atomic_write_file(file_path: &Path, content: &[u8]) -> Result<(), String> {
@@ -267,6 +276,7 @@ pub struct FolderStorage {
     assets_dir: PathBuf,
     meta_path: PathBuf,
     write_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    last_saved_digests: Mutex<HashMap<String, u64>>,
     active_writes: AtomicUsize,
 }
 
@@ -281,6 +291,7 @@ impl FolderStorage {
             assets_dir,
             meta_path,
             write_locks: Mutex::new(HashMap::new()),
+            last_saved_digests: Mutex::new(HashMap::new()),
             active_writes: AtomicUsize::new(0),
         }
     }
@@ -379,12 +390,29 @@ impl FolderStorage {
         let safe_id = sanitize_storage_id(id)?.to_string();
         let encoded = serde_json::to_vec(notebook)
             .map_err(|e| format!("Failed to serialize notebook: {e}"))?;
+        let digest = fnv1a_64(&encoded);
 
         self.with_key_lock(&format!("nb:{safe_id}"), || {
-            self.ensure_dirs()?;
             let target =
                 resolve_confined_path(&self.base_dir, Some("notebooks"), &format!("{safe_id}.json"))?;
-            atomic_write_file(&target, &encoded)
+            let unchanged = {
+                let digests = self
+                    .last_saved_digests
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                digests.get(&safe_id) == Some(&digest) && target.is_file()
+            };
+            if unchanged {
+                return Ok(());
+            }
+            self.ensure_dirs()?;
+            atomic_write_file(&target, &encoded)?;
+            let mut digests = self
+                .last_saved_digests
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            digests.insert(safe_id.clone(), digest);
+            Ok(())
         })
     }
 
@@ -393,6 +421,13 @@ impl FolderStorage {
         self.with_key_lock(&format!("nb:{safe_id}"), || {
             let target =
                 resolve_confined_path(&self.base_dir, Some("notebooks"), &format!("{safe_id}.json"))?;
+            {
+                let mut digests = self
+                    .last_saved_digests
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                digests.remove(&safe_id);
+            }
             match fs::remove_file(&target) {
                 Ok(()) => Ok(()),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),

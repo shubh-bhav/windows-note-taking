@@ -105,4 +105,15 @@ test('createTauriDesktopBridge maps all storage, meta, binary PDF, and dialog co
     assert.equal(opened.name, 'doc.pdf');
     assert.deepEqual(Array.from(opened.data), Array.from(pdfBytes));
   }
+
+  assert.ok(bridge.vault);
+  await bridge.vault.setup({ password: 'pw', payloadJson: '{}', iterations: 210_000 });
+  await bridge.vault.unlock({ password: 'pw', record: {} });
+  await bridge.vault.encryptSession({ payloadJson: '{}', saltB64: 'c2FsdA==', iterations: 210_000 });
+  await bridge.vault.changePassword({ currentRecord: {}, currentPassword: 'pw', newPassword: 'pw2' });
+  await bridge.vault.lock();
+  assert.deepEqual(
+    calls.slice(-5).map((c) => c.cmd),
+    ['vault_setup', 'vault_unlock', 'vault_encrypt_session', 'vault_change_password', 'vault_lock']
+  );
 });

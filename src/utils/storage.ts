@@ -43,6 +43,28 @@ export interface VellumDesktopBridge {
         data: Uint8Array;
       }
   >;
+  vault?: {
+    setup: (payload: {
+      password: string;
+      payloadJson: string;
+      iterations?: number;
+      hint?: string;
+    }) => Promise<unknown>;
+    unlock: (payload: { password: string; record: unknown }) => Promise<string>;
+    encryptSession: (payload: {
+      payloadJson: string;
+      saltB64: string;
+      iterations: number;
+      hint?: string;
+    }) => Promise<unknown>;
+    changePassword: (payload: {
+      currentRecord: unknown;
+      currentPassword: string;
+      newPassword: string;
+      nextHint?: string;
+    }) => Promise<{ payloadJson: string; record: unknown }>;
+    lock: () => Promise<void>;
+  };
 }
 
 declare global {

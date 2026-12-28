@@ -275,6 +275,12 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     );
 
     const getLiveInkContext = useCallback((canvas: HTMLCanvasElement): CanvasRenderingContext2D | null => {
+      try {
+        const lowLatencyCtx = canvas.getContext('2d', { desynchronized: true });
+        if (lowLatencyCtx) return lowLatencyCtx;
+      } catch {
+        // Fallback to standard 2D context if desynchronized rendering is unsupported
+      }
       return canvas.getContext('2d');
     }, []);
 
@@ -628,8 +634,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         if (effectiveTool === 'eraser') {
           let processed = false;
           for (const ev of events) {
-            if (ev.timeStamp < lastRecordedTimeRef.current) continue;
-            lastRecordedTimeRef.current = ev.timeStamp;
+            if (ev.timeStamp + 1 < lastRecordedTimeRef.current) continue;
+            lastRecordedTimeRef.current = Math.max(lastRecordedTimeRef.current, ev.timeStamp);
             const p = getPageCoords(ev.clientX, ev.clientY);
             onEraseAt(page.id, p.x, p.y, !eraseBatchStartedRef.current);
             eraseBatchStartedRef.current = true;
@@ -642,13 +648,13 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         if (effectiveTool === 'lasso') {
           let added = false;
           for (const ev of events) {
-            if (ev.timeStamp < lastRecordedTimeRef.current) continue;
+            if (ev.timeStamp + 1 < lastRecordedTimeRef.current) continue;
             const p = getPageCoords(ev.clientX, ev.clientY);
             const last = lassoPointsRef.current[lassoPointsRef.current.length - 1];
-            if (ev.timeStamp === lastRecordedTimeRef.current && last && dist(last, p) < 0.25) {
+            if (Math.abs(ev.timeStamp - lastRecordedTimeRef.current) < 0.01 && last && dist(last, p) < 0.25) {
               continue;
             }
-            lastRecordedTimeRef.current = ev.timeStamp;
+            lastRecordedTimeRef.current = Math.max(lastRecordedTimeRef.current, ev.timeStamp);
             if (!last || dist(last, p) >= clamp(2.0 / zoom, 0.8, 3.0)) {
               lassoPointsRef.current.push(p);
               added = true;
@@ -707,7 +713,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         let nextRulerEdge: 'top' | 'bottom' | null = null;
 
         for (const ev of events) {
-          if (ev.timeStamp < lastRecordedTimeRef.current) continue;
+          // Tolerate minor timestamp inversion between pointerrawupdate and coalesced pointermove on tablet drivers
+          if (ev.timeStamp + 1 < lastRecordedTimeRef.current) continue;
           let p = getPageCoords(ev.clientX, ev.clientY);
           let snappedOnRuler = false;
           if (activeRuler && isActivePage && !ev.altKey) {
@@ -720,10 +727,10 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           }
           const prev = activePointsRef.current[activePointsRef.current.length - 1];
 
-          if (ev.timeStamp === lastRecordedTimeRef.current && prev && dist(prev, p) < 0.15) {
+          if (Math.abs(ev.timeStamp - lastRecordedTimeRef.current) < 0.01 && prev && dist(prev, p) < 0.15) {
             continue;
           }
-          lastRecordedTimeRef.current = ev.timeStamp;
+          lastRecordedTimeRef.current = Math.max(lastRecordedTimeRef.current, ev.timeStamp);
 
           if (!prev || dist(prev, p) >= minStep) {
             const pressure = computePointPressure(ev, prev, p);
@@ -845,7 +852,10 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (spacePanning || activeTool === 'pan' || activeTool === 'textSelect') return;
 
       const isBarrelButton = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
-      if (e.button !== 0 && !isBarrelButton) return;
+      // Windows Ink / XP-Pen drivers occasionally fire quick pen taps with button === -1 and buttons bit 1 set
+      const isPenPrimaryContact =
+        e.pointerType === 'pen' && e.button === -1 && (e.buttons & 1) !== 0;
+      if (e.button !== 0 && !isBarrelButton && !isPenPrimaryContact) return;
 
       e.preventDefault();
       try {
