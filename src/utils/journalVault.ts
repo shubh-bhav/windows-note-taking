@@ -82,20 +82,9 @@ export interface PrivateVaultPayload {
 }
 
 export interface UnlockedVaultSession {
-  key: CryptoKey | null;
+  key: CryptoKey;
   payload: PrivateVaultPayload;
   record: EncryptedVaultRecord;
-}
-
-function getNativeVaultBridge() {
-  if (typeof window === 'undefined') return null;
-  return window.vellumDesktop?.vault ?? null;
-}
-
-export function lockNativeVaultKey(): void {
-  const nativeVault = getNativeVaultBridge();
-  if (!nativeVault) return;
-  nativeVault.lock().catch(() => {});
 }
 
 export class InvalidVaultPasswordError extends Error {
@@ -663,22 +652,6 @@ export async function setupJournalVault(
     notebooks: [starterNotebook],
   };
 
-  const nativeVault = getNativeVaultBridge();
-  if (nativeVault) {
-    const normalized = normalizeVaultPayload(payload);
-    const rawRecord = await nativeVault.setup({
-      password,
-      payloadJson: JSON.stringify(normalized),
-      iterations: VAULT_PBKDF2_ITERATIONS,
-      hint: options?.hint,
-    });
-    if (!isEncryptedVaultRecord(rawRecord)) {
-      throw new Error('Unable to create encrypted journal vault.');
-    }
-    await setMeta(VAULT_META_KEY, rawRecord);
-    return { key: null, payload: normalized, record: rawRecord };
-  }
-
   const salt = randomBytes(16);
   const saltB64 = bytesToBase64(salt);
   const key = await deriveVaultAesKey(password, salt, VAULT_PBKDF2_ITERATIONS);
@@ -702,23 +675,6 @@ export async function unlockJournalVault(
   if (!record) {
     throw new Error('No Private Journal Vault exists yet.');
   }
-  const nativeVault = getNativeVaultBridge();
-  if (nativeVault) {
-    try {
-      const plaintext = await nativeVault.unlock({ password, record });
-      const parsed = JSON.parse(plaintext) as PrivateVaultPayload;
-      if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.notebooks)) {
-        throw new InvalidVaultPasswordError('Unable to read encrypted journal data.');
-      }
-      return { key: null, payload: normalizeVaultPayload(parsed), record };
-    } catch (err) {
-      if (err instanceof InvalidVaultPasswordError) throw err;
-      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
-      throw new InvalidVaultPasswordError(
-        msg || 'Incorrect vault password. Please try again.'
-      );
-    }
-  }
   const salt = base64ToBytes(record.saltB64);
   const key = await deriveVaultAesKey(password, salt, record.iterations);
   const payload = await decryptVaultPayload(key, record);
@@ -726,28 +682,10 @@ export async function unlockJournalVault(
 }
 
 export async function saveJournalVault(
-  key: CryptoKey | null,
+  key: CryptoKey,
   payload: PrivateVaultPayload,
   prevRecord: EncryptedVaultRecord
 ): Promise<EncryptedVaultRecord> {
-  const nativeVault = getNativeVaultBridge();
-  if (nativeVault && !key) {
-    const normalized = normalizeVaultPayload(payload);
-    const rawRecord = await nativeVault.encryptSession({
-      payloadJson: JSON.stringify(normalized),
-      saltB64: prevRecord.saltB64,
-      iterations: prevRecord.iterations,
-      hint: prevRecord.hint,
-    });
-    if (!isEncryptedVaultRecord(rawRecord)) {
-      throw new Error('Unable to save encrypted journal vault.');
-    }
-    await setMeta(VAULT_META_KEY, rawRecord);
-    return rawRecord;
-  }
-  if (!key) {
-    throw new Error('Private Journal Vault is locked.');
-  }
   const nextRecord = await encryptVaultPayload(
     key,
     payload,
@@ -768,24 +706,6 @@ export async function changeVaultPassword(
   const validation = validateVaultPassword(newPassword);
   if (!validation.ok) {
     throw new Error(validation.error);
-  }
-  const nativeVault = getNativeVaultBridge();
-  if (nativeVault) {
-    const res = await nativeVault.changePassword({
-      currentRecord,
-      currentPassword,
-      newPassword,
-      nextHint,
-    });
-    if (!isEncryptedVaultRecord(res.record)) {
-      throw new Error('Unable to update vault password.');
-    }
-    const parsed = JSON.parse(res.payloadJson) as PrivateVaultPayload;
-    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.notebooks)) {
-      throw new InvalidVaultPasswordError('Unable to read encrypted journal data.');
-    }
-    await setMeta(VAULT_META_KEY, res.record);
-    return { key: null, payload: normalizeVaultPayload(parsed), record: res.record };
   }
   const { payload } = await unlockJournalVault(currentPassword, currentRecord);
   const newSalt = randomBytes(16);

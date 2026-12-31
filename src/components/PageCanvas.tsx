@@ -274,16 +274,6 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       [page.strokes, selectedShapeId]
     );
 
-    const getLiveInkContext = useCallback((canvas: HTMLCanvasElement): CanvasRenderingContext2D | null => {
-      try {
-        const lowLatencyCtx = canvas.getContext('2d', { desynchronized: true });
-        if (lowLatencyCtx) return lowLatencyCtx;
-      } catch {
-        // Fallback to standard 2D context if desynchronized rendering is unsupported
-      }
-      return canvas.getContext('2d');
-    }, []);
-
     const clearSnapTimer = () => {
       if (snapTimerRef.current !== null) {
         window.clearTimeout(snapTimerRef.current);
@@ -294,7 +284,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
     const clearLiveLayers = useCallback(() => {
       const liveCanvas = liveInkCanvasRef.current;
       if (liveCanvas && liveCanvas.width > 0 && liveCanvas.height > 0) {
-        const ctx = getLiveInkContext(liveCanvas);
+        const ctx = liveCanvas.getContext('2d');
         if (ctx) {
           ctx.setTransform(1, 0, 0, 1, 0, 0);
           const prev = liveDirtyRectRef.current;
@@ -317,7 +307,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (liveLassoPathRef.current) {
         liveLassoPathRef.current.setAttribute('d', '');
       }
-    }, [getLiveInkContext, page.width, page.height]);
+    }, [page.width, page.height]);
 
     // Release live canvas GPU memory on inactive or off-screen pages when idle
     useEffect(() => {
@@ -520,7 +510,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           liveCanvas.height = pixelH;
           liveDirtyRectRef.current = null;
         }
-        const ctx = getLiveInkContext(liveCanvas);
+        const ctx = liveCanvas.getContext('2d');
         if (!ctx) return;
 
         const scaleX = pixelW / page.width;
@@ -558,7 +548,6 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       }
     }, [
       activeTool,
-      getLiveInkContext,
       penWidthMm,
       penColor,
       penOpacity,
@@ -634,8 +623,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         if (effectiveTool === 'eraser') {
           let processed = false;
           for (const ev of events) {
-            if (ev.timeStamp + 1 < lastRecordedTimeRef.current) continue;
-            lastRecordedTimeRef.current = Math.max(lastRecordedTimeRef.current, ev.timeStamp);
+            if (ev.timeStamp < lastRecordedTimeRef.current) continue;
+            lastRecordedTimeRef.current = ev.timeStamp;
             const p = getPageCoords(ev.clientX, ev.clientY);
             onEraseAt(page.id, p.x, p.y, !eraseBatchStartedRef.current);
             eraseBatchStartedRef.current = true;
@@ -648,13 +637,13 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         if (effectiveTool === 'lasso') {
           let added = false;
           for (const ev of events) {
-            if (ev.timeStamp + 1 < lastRecordedTimeRef.current) continue;
+            if (ev.timeStamp < lastRecordedTimeRef.current) continue;
             const p = getPageCoords(ev.clientX, ev.clientY);
             const last = lassoPointsRef.current[lassoPointsRef.current.length - 1];
-            if (Math.abs(ev.timeStamp - lastRecordedTimeRef.current) < 0.01 && last && dist(last, p) < 0.25) {
+            if (ev.timeStamp === lastRecordedTimeRef.current && last && dist(last, p) < 0.25) {
               continue;
             }
-            lastRecordedTimeRef.current = Math.max(lastRecordedTimeRef.current, ev.timeStamp);
+            lastRecordedTimeRef.current = ev.timeStamp;
             if (!last || dist(last, p) >= clamp(2.0 / zoom, 0.8, 3.0)) {
               lassoPointsRef.current.push(p);
               added = true;
@@ -713,8 +702,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
         let nextRulerEdge: 'top' | 'bottom' | null = null;
 
         for (const ev of events) {
-          // Tolerate minor timestamp inversion between pointerrawupdate and coalesced pointermove on tablet drivers
-          if (ev.timeStamp + 1 < lastRecordedTimeRef.current) continue;
+          if (ev.timeStamp < lastRecordedTimeRef.current) continue;
           let p = getPageCoords(ev.clientX, ev.clientY);
           let snappedOnRuler = false;
           if (activeRuler && isActivePage && !ev.altKey) {
@@ -727,10 +715,10 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
           }
           const prev = activePointsRef.current[activePointsRef.current.length - 1];
 
-          if (Math.abs(ev.timeStamp - lastRecordedTimeRef.current) < 0.01 && prev && dist(prev, p) < 0.15) {
+          if (ev.timeStamp === lastRecordedTimeRef.current && prev && dist(prev, p) < 0.15) {
             continue;
           }
-          lastRecordedTimeRef.current = Math.max(lastRecordedTimeRef.current, ev.timeStamp);
+          lastRecordedTimeRef.current = ev.timeStamp;
 
           if (!prev || dist(prev, p) >= minStep) {
             const pressure = computePointPressure(ev, prev, p);
@@ -852,10 +840,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = React.memo(
       if (spacePanning || activeTool === 'pan' || activeTool === 'textSelect') return;
 
       const isBarrelButton = e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32) !== 0);
-      // Windows Ink / XP-Pen drivers occasionally fire quick pen taps with button === -1 and buttons bit 1 set
-      const isPenPrimaryContact =
-        e.pointerType === 'pen' && e.button === -1 && (e.buttons & 1) !== 0;
-      if (e.button !== 0 && !isBarrelButton && !isPenPrimaryContact) return;
+      if (e.button !== 0 && !isBarrelButton) return;
 
       e.preventDefault();
       try {

@@ -14,8 +14,7 @@
     "lint": "tsc --noEmit",
     "test": "tsx --test src/engine/*.test.ts src/utils/*.test.ts src/components/*.test.tsx src/hooks/*.test.tsx electron/*.test.ts",
     "electron:build": "node electron/build-renderer.mjs",
-    "electron:dist:win": "node electron/build-renderer.mjs && electron-builder --win --x64 --publish never --config electron-builder.yml",
-    "tauri:build-renderer": "node src-tauri/build-renderer.mjs"
+    "electron:dist:win": "node electron/build-renderer.mjs && electron-builder --win --x64 --publish never --config electron-builder.yml"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

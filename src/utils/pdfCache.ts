@@ -1,5 +1,5 @@
-export const MAX_CACHED_PDF_DOCS = 4;
-export const MAX_PDF_RENDER_DIM_PX = 2560;
+export const MAX_CACHED_PDF_DOCS = 6;
+export const MAX_PDF_RENDER_DIM_PX = 3072;
 
 export class LruPdfDocCache<T> {
   private readonly maxEntries: number;

@@ -66,14 +66,7 @@ export function useAutoSave({
     const delayMs = fastSaveRequestedRef.current ? 120 : 2500;
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      if (isUserDrawingRef.current) {
-        // Retry once the active stroke finishes instead of dropping the pending save
-        saveTimerRef.current = window.setTimeout(() => {
-          saveTimerRef.current = null;
-          scheduleAutoSave();
-        }, 400);
-        return;
-      }
+      if (isUserDrawingRef.current) return;
       const runPersist = () => {
         idleSaveHandleRef.current = null;
         if (isUserDrawingRef.current) {

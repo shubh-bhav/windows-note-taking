@@ -10,7 +10,6 @@ import {
   findOrCreateDailyJournalEntry,
   formatLocalDateKey,
   loadEncryptedVaultRecord,
-  lockNativeVaultKey,
   saveJournalVault,
   setupJournalVault,
   unlockJournalVault,
@@ -67,7 +66,6 @@ export function usePrivateJournalVault() {
         }
         unlockedSessionRef.current = null;
         setUnlockedSession(null);
-        lockNativeVaultKey();
       }
       try {
         const rec = await loadEncryptedVaultRecord();
@@ -111,7 +109,7 @@ export function usePrivateJournalVault() {
   }, []);
 
   const queueEncryptedSave = useCallback(
-    (key: CryptoKey | null, nextPayload: PrivateVaultPayload) => {
+    (key: CryptoKey, nextPayload: PrivateVaultPayload) => {
       const task = saveChainRef.current.then(async () => {
         const baseRecord = unlockedSessionRef.current?.record ?? vaultRecordRef.current;
         if (!baseRecord) return;
@@ -250,7 +248,6 @@ export function usePrivateJournalVault() {
     await flushPendingVaultSave();
     unlockedSessionRef.current = null;
     setUnlockedSession(null);
-    lockNativeVaultKey();
     setVaultModalOpen(false);
     setVaultModalTab('today');
     setVaultError(null);

@@ -5,7 +5,7 @@ export type SidebarViewMode = 'preview' | 'compact';
 export type GridOverviewFilter = 'all' | 'titled' | 'bookmarked' | 'pdf';
 
 export const THUMBNAIL_WIDTH_CSS = 148;
-const MAX_THUMBNAIL_CACHE_ENTRIES = 56;
+const MAX_THUMBNAIL_CACHE_ENTRIES = 80;
 
 const strokesDigestCache = new WeakMap<Stroke[], string>();
 
